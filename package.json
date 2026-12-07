@@ -1,0 +1,42 @@
+{
+  "name": "ai-cad",
+  "productName": "AI CAD",
+  "version": "0.5.0",
+  "private": true,
+  "description": "Describe a part in plain English and get a precise, printable 3D model.",
+  "main": "out/main/index.js",
+  "type": "module",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.20.0",
+    "@fugood/whisper.node": "1.2.0-rc.3",
+    "fflate": "^0.8.4",
+    "replicad": "^1.2.2",
+    "replicad-opencascadejs": "^1.2.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.187.0",
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "playwright": "^1.66.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  },
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "npm run typecheck && electron-vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:e2e": "electron-vite build && node tests/e2e.mjs",
+    "dist:mac": "npm run build && sh package-mac.sh",
+    "dist:win": "npm run build && electron-builder --win"
+  }
+}
