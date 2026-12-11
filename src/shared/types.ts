@@ -51,6 +51,9 @@ export type ChatEvent =
 
 export type Result = { ok: true } | { ok: false; error: string; openSettings?: boolean; cancelled?: boolean }
 
+export type VoiceAccess = 'ready' | 'needs-model' | 'denied'
+export type Transcript = { ok: true; text: string } | { ok: false; error: string }
+
 export type MenuCommand = 'undo' | 'redo' | 'settings' | 'fit'
 
 export interface Api {
@@ -63,6 +66,13 @@ export interface Api {
   cancelChat(): Promise<void>
   putPart(part: Part): Promise<Result>
   deletePart(id: string): Promise<Result>
+  /** Checks for the speech model, then asks for the microphone if that hasn't been decided. */
+  voiceAccess(): Promise<VoiceAccess>
+  downloadVoice(): Promise<Result>
+  openMicSettings(): Promise<void>
+  /** 16 kHz mono 16-bit audio. */
+  transcribe(audio: ArrayBuffer): Promise<Transcript>
+  onVoiceProgress(fn: (fraction: number) => void): () => void
   undo(): Promise<Result>
   redo(): Promise<Result>
   exportModel(format: ExportFormat, partIds: string[] | null): Promise<Result>

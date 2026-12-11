@@ -14,6 +14,9 @@ The AI runs locally and free through [Ollama](https://ollama.com):
 
 Claude is an optional alternative in Settings (Cmd+,) and needs an Anthropic API key.
 
+Hold Space (or the mic button) to talk. Speech is recognised on this computer by Whisper, after a one-time 190 MB download inside the app.
+To include voice in the end-to-end test: `VOICE_MODEL=path/to/ggml-small.en-q5_1.bin npm run test:e2e`
+
 To score a local model on real requests: `EVAL_MODEL=qwen3.5:9b npx vitest run tests/local-ai.test.ts`
 
 ## How it works
@@ -26,5 +29,5 @@ To score a local model on real requests: `EVAL_MODEL=qwen3.5:9b npx vitest run t
 
 ## Before distributing
 
-- macOS: needs an Apple Developer ID, hardened runtime and notarization, otherwise Gatekeeper blocks it on other Macs.
+- macOS: needs an Apple Developer ID, hardened runtime with the `com.apple.security.device.audio-input` entitlement, and notarization, otherwise Gatekeeper blocks it on other Macs.
 - OpenCascade is LGPL-2.1. Include its licence notice with the app.

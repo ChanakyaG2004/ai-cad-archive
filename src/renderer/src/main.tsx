@@ -5,6 +5,7 @@ import type { Shape } from '../../shared/schema'
 import type { Api, AppState, ExportFormat, Result, Settings } from '../../shared/types'
 import { Inspector } from './Inspector'
 import { SettingsDialog } from './SettingsDialog'
+import { useVoice } from './useVoice'
 import { Viewport, type View } from './viewport'
 
 declare global {
@@ -38,6 +39,18 @@ function App({ initial, initialSettings }: { initial: AppState; initialSettings:
   const viewport = useRef<Viewport | null>(null)
   const log = useRef<HTMLDivElement>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
+
+  const [voiceSetup, setVoiceSetup] = useState<'model' | 'permission' | null>(null)
+  const [progress, setProgress] = useState<number | null>(null)
+  const voice = useVoice({
+    onText: (text) => {
+      setDraft((d) => (d.trim() ? `${d.trimEnd()} ${text}` : text))
+      composer.current?.focus()
+    },
+    onProblem: setToast,
+    onNeedsModel: () => setVoiceSetup('model'),
+    onNeedsPermission: () => setVoiceSetup('permission')
+  })
 
   const selected = state.doc.parts.find((p) => p.id === selectedId)
   const report = useCallback((r: Result) => { if (!r.ok) setToast(r.error) }, [])
@@ -80,6 +93,58 @@ function App({ initial, initialSettings }: { initial: AppState; initialSettings:
     const t = setTimeout(() => setToast(''), 8000)
     return () => clearTimeout(t)
   }, [toast])
+
+  useEffect(() => window.cad.onVoiceProgress(setProgress), [])
+  const { begin, end, cancel } = voice
+  const draftEmpty = !draft
+  useEffect(() => {
+    let held = false
+    const down = (e: KeyboardEvent) => {
+      if (e.code === 'Escape') { held = false; return cancel() }
+      if (e.code !== 'Space' || e.metaKey || e.ctrlKey || e.altKey) return
+      if (held) return e.preventDefault()
+      // Space still types in text boxes and presses buttons. It only means "talk" where it would do nothing useful.
+      const el = document.activeElement
+      const free = el === composer.current ? draftEmpty : !el || el === document.body
+      if (e.repeat || !free || document.querySelector('dialog[open]')) return
+      e.preventDefault()
+      held = true
+      void begin()
+    }
+    const up = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || !held) return
+      e.preventDefault()
+      held = false
+      end()
+    }
+    const blur = () => { held = false }
+    // A clicked button keeps focus, so holding Space to talk right after Undo would undo again.
+    const release = (e: Event) => {
+      const el = document.activeElement
+      const mouse = e.type === 'change' || (e as MouseEvent).detail > 0
+      if (mouse && (el instanceof HTMLButtonElement || el instanceof HTMLSelectElement && e.type === 'change') && !el.closest('dialog')) el.blur()
+    }
+    window.addEventListener('click', release)
+    window.addEventListener('change', release)
+    window.addEventListener('keydown', down)
+    window.addEventListener('keyup', up)
+    window.addEventListener('blur', blur)
+    return () => {
+      window.removeEventListener('keydown', down)
+      window.removeEventListener('keyup', up)
+      window.removeEventListener('blur', blur)
+      window.removeEventListener('click', release)
+      window.removeEventListener('change', release)
+    }
+  }, [draftEmpty, begin, end, cancel])
+
+  const downloadVoice = async () => {
+    setProgress(0)
+    const r = await window.cad.downloadVoice()
+    setProgress(null)
+    if (!r.ok) return setToast(r.error)
+    setVoiceSetup(null)
+  }
 
   const submit = async (text = draft) => {
     text = text.trim()
@@ -166,9 +231,41 @@ function App({ initial, initialSettings }: { initial: AppState; initialSettings:
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit() }
             }}
           />
-          {sending
-            ? <button type="button" onClick={() => window.cad.cancelChat()}>Stop</button>
-            : <button className="primary" disabled={!draft.trim() || working}>Build</button>}
+          {voiceSetup === 'model' && (
+            <div className="setup">
+              <p>Voice needs a one-time 190 MB download. After that it works offline, and recordings never leave this computer.</p>
+              {progress === null
+                ? <div className="row"><button type="button" onClick={() => setVoiceSetup(null)}>Not now</button><button type="button" className="primary" onClick={downloadVoice}>Download</button></div>
+                : <progress value={progress} aria-label="Downloading voice" />}
+            </div>
+          )}
+          {voiceSetup === 'permission' && (
+            <div className="setup">
+              <p>AI CAD isn't allowed to use the microphone. Turn it on in your privacy settings, then reopen the app.</p>
+              <div className="row"><button type="button" onClick={() => setVoiceSetup(null)}>Not now</button><button type="button" onClick={() => window.cad.openMicSettings()}>Open privacy settings</button></div>
+            </div>
+          )}
+          <div className="row">
+            <button
+              type="button" className={`mic ${voice.state}`} disabled={voice.state === 'working'} aria-label="Hold to talk"
+              style={{ '--level': voice.level } as React.CSSProperties}
+              onPointerDown={(e) => { if (e.button === 0) { e.currentTarget.setPointerCapture(e.pointerId); void begin() } }}
+              onPointerUp={end} onPointerCancel={cancel}
+              // From the keyboard there is no "hold" on a button, so a press starts and the next one stops.
+              onClick={(e) => { if (e.detail === 0) voice.state === 'listening' ? end() : void begin() }}
+            >
+              <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+                <rect x="5.75" y="1.5" width="4.5" height="8" rx="2.25" /><path d="M3 7.5a5 5 0 0 0 10 0M8 12.5v2" />
+              </svg>
+            </button>
+            <span className="hint" aria-live="polite">
+              {voice.state === 'starting' ? 'Starting the microphone…' : voice.state === 'listening' ? 'Listening. Let go when done'
+                : voice.state === 'working' ? 'Writing that down…' : draft ? 'Check it, then press Enter' : 'Hold Space to talk'}
+            </span>
+            {sending
+              ? <button type="button" onClick={() => window.cad.cancelChat()}>Stop</button>
+              : <button className="primary" disabled={!draft.trim() || working}>Build</button>}
+          </div>
         </form>
       </section>
 

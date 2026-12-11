@@ -71,7 +71,15 @@ header { grid-column: 1 / -1; display: flex; align-items: center; justify-conten
 .status { color: var(--quiet); }
 .composer { border-top: 1px solid var(--line); padding: 12px; display: grid; gap: 8px; }
 .composer textarea { width: 100%; resize: none; border: 1px solid var(--line); border-radius: 8px; background: var(--field); padding: 9px 11px; }
-.composer button { justify-self: end; min-width: 72px; }
+.composer .row { display: flex; align-items: center; gap: 8px; }
+.composer .row > button:not(.mic) { min-width: 72px; }
+.composer .row > button:first-child:not(.mic) { margin-left: auto; }
+.hint { flex: 1; color: var(--quiet); }
+.mic { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: 50%; touch-action: none; }
+.mic.listening { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); box-shadow: 0 0 0 calc(2px + var(--level) * 9px) color-mix(in srgb, var(--accent) 30%, transparent); }
+.mic.listening:active:enabled { background: var(--accent); }
+.setup { display: grid; gap: 10px; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; }
+.setup progress { width: 100%; accent-color: var(--accent); }
 .context { color: var(--quiet); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 ::placeholder { color: var(--quiet); opacity: 0.85; }
 

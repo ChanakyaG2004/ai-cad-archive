@@ -1,15 +1,17 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell, systemPreferences, type MenuItemConstructorOptions } from 'electron'
 import { readFile, rename, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { z } from 'zod'
 import { documentSchema, emptyDocument, partSchema } from '../shared/schema'
-import type { ChatEvent, ExportFormat, MenuCommand, Result } from '../shared/types'
+import type { ChatEvent, ExportFormat, MenuCommand, Result, Transcript, VoiceAccess } from '../shared/types'
 import { Agent, explainError } from './agent'
 import { WorkerKernel } from './kernel/client'
 import { listModels, LocalAgent } from './local-agent'
 import createKernelWorker from './kernel/worker?nodeWorker'
 import { Session } from './session'
 import { SettingsStore } from './settings'
+import { Speech } from './speech'
+import { downloadModel, hasModel, VOICE_MODEL } from './speech/model'
 
 const FILE_FILTER = [{ name: 'AI CAD model', extensions: ['aicad'] }]
 const isMac = process.platform === 'darwin'
@@ -33,6 +35,9 @@ const session = new Session(
 )
 const agent = new Agent(session)
 const localAgent = new LocalAgent(session)
+const voicePath = join(app.getPath('userData'), 'models', VOICE_MODEL.file)
+const speech = new Speech(voicePath)
+let voiceDownload: Promise<void> | null = null
 const forgetConversation = () => {
   agent.reset()
   localAgent.reset()
@@ -209,9 +214,17 @@ function createWindow() {
   })
   win.on('closed', () => {
     chatAbort?.abort()
+    speech.stop()
     window = null
     app.quit()
   })
+  // Our page may use the microphone. Nothing may use anything else.
+  const { session: web } = win.webContents
+  const allowed = (permission: string, kinds: (string | undefined)[]) => permission === 'media' && kinds.every((k) => k === 'audio')
+  web.setPermissionRequestHandler((_wc, permission, done, details) =>
+    done(allowed(permission, ('mediaTypes' in details && details.mediaTypes) || [])))
+  web.setPermissionCheckHandler((_wc, permission, _origin, details) => allowed(permission, details.mediaType ? [details.mediaType] : []))
+
   // The window only ever shows our own page; real links open in the browser.
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith('https://')) void shell.openExternal(url)
@@ -239,6 +252,23 @@ function registerIpc() {
       z.enum(['stl', '3mf', 'step']).parse(format),
       z.array(z.string()).nullable().parse(partIds)
     )))
+  ipcMain.handle('voiceAccess', async (): Promise<VoiceAccess> => {
+    if (!(await hasModel(voicePath))) return 'needs-model'
+    if (isMac) return (await systemPreferences.askForMediaAccess('microphone')) ? 'ready' : 'denied'
+    return systemPreferences.getMediaAccessStatus('microphone') === 'denied' ? 'denied' : 'ready'
+  })
+  ipcMain.handle('downloadVoice', () => attempt(() =>
+    (voiceDownload ??= downloadModel(voicePath, (f) => send('voiceProgress', f)).finally(() => { voiceDownload = null }))))
+  ipcMain.handle('openMicSettings', () => shell.openExternal(
+    isMac ? 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone' : 'ms-settings:privacy-microphone'))
+  ipcMain.handle('transcribe', async (_e, audio): Promise<Transcript> => {
+    if (!(audio instanceof ArrayBuffer) || audio.byteLength > 16_000 * 2 * 90) return { ok: false, error: 'That recording is too long.' }
+    try {
+      return { ok: true, text: await speech.transcribe(audio) }
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) }
+    }
+  })
   ipcMain.handle('cancelChat', () => chatAbort?.abort())
   ipcMain.handle('chat', async (_e, text, selectedId): Promise<Result> => {
     const { bed, unit, provider, model } = settings.view()

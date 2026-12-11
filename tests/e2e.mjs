@@ -1,6 +1,7 @@
 // Drives the real app window. Pass a packaged executable path to test that instead of the dev build.
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, statSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron } from 'playwright'
@@ -13,8 +14,16 @@ const profile = mkdtempSync(join(tmpdir(), 'aicad-profile-'))
 const real = Boolean(process.env.REAL_OLLAMA)
 const ollama = await startOllamaStub([{ ...BARS, reply: 'The top bar is crossed over the bottom one.' }])
 const stub = await startStub([{ status: 401 }])
+// VOICE_MODEL=path/to/ggml-small.en-q5_1.bin also tests speech, by playing a spoken phrase into the microphone (macOS).
+const voiceModel = process.env.VOICE_MODEL
+const wav = join(profile, 'speech.wav')
+if (voiceModel) {
+  execFileSync('say', ['-o', wav, '--data-format=LEI16@48000', '[[slnc 700]] Make this fifty millimeters taller. [[slnc 9000]]'])
+}
+// The audio sandbox can't read the fake recording, so only the voice test runs without it.
+const fakeMic = voiceModel ? ['--no-sandbox', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${wav}`] : []
 const app = await _electron.launch({
-  executablePath: packaged, args: [...(packaged ? [] : ['.']), `--user-data-dir=${profile}`],
+  executablePath: packaged, args: [...(packaged ? [] : ['.']), `--user-data-dir=${profile}`, ...fakeMic],
   env: { ...process.env, ANTHROPIC_BASE_URL: stub.url, ANTHROPIC_API_KEY: 'test', ...(real ? {} : { AICAD_OLLAMA_URL: ollama.url }) }
 })
 try {
@@ -101,13 +110,72 @@ try {
   await shot('5-settings')
   await page.locator('dialog select').first().selectOption('anthropic')
   await button('Save').click()
+  await page.locator('dialog').waitFor({ state: 'detached' })
   await page.getByRole('textbox', { name: 'Describe what' }).fill('Make this taller')
   await button('Build').click()
   await button('Open Settings').click()
   await page.getByLabel('Anthropic API key').waitFor()
   await page.getByLabel('Show dimensions in').selectOption('in')
   await button('Save').click()
+  await page.locator('dialog').waitFor({ state: 'detached' })
   await page.locator('.measure', { hasText: '1.1811 × 1.1811 × 1.1811 in' }).waitFor()
+
+  // Voice: without the model it offers the download instead of failing.
+  await page.keyboard.press('Escape')
+  const composer = page.getByRole('textbox', { name: 'Describe what' })
+  await composer.fill('')
+  await composer.focus()
+  await page.keyboard.down('Space')
+  await page.getByText('one-time 190 MB download').waitFor()
+  await page.keyboard.up('Space')
+  assert.equal(await composer.inputValue(), '')
+  await button('Not now').click()
+  if (voiceModel) {
+    mkdirSync(join(profile, 'models'), { recursive: true })
+    copyFileSync(voiceModel, join(profile, 'models', 'ggml-small.en-q5_1.bin'))
+    assert.ok(existsSync(wav))
+    // Stands in for the macOS permission prompt, which a test can't answer.
+    await app.evaluate(({ systemPreferences }) => { systemPreferences.askForMediaAccess = async () => true })
+
+    await composer.focus()
+    await page.keyboard.down('Space')
+    await page.getByText('Listening.').waitFor()
+    await page.waitForTimeout(3500)
+    await shot('7-listening')
+    await page.keyboard.up('Space')
+    await page.waitForFunction(() => /\w/.test(document.querySelector('textarea').value), null, { timeout: 20000 }).catch(async (e) => {
+      throw new Error(`No transcript. The app said: ${await page.locator('.toast, .hint').allInnerTexts()}`, { cause: e })
+    })
+    const heard = await composer.inputValue()
+    console.log('Heard:', heard)
+    assert.match(heard, /^Make this (50|fifty) ?(mm|millimeters) taller\.?$/i)
+    await shot('8-heard')
+
+    // With text in the box, Space is just a space.
+    await composer.press('End')
+    await page.keyboard.press('Space')
+    assert.equal(await composer.inputValue(), heard + ' ')
+
+    // After a click on Undo, Space talks rather than undoing again.
+    await composer.fill('')
+    const before = (await page.evaluate(() => window.cad.getState())).doc.parts.length
+    await button('Undo').click()
+    await page.waitForFunction((n) => window.cad.getState().then((s) => s.doc.parts.length === n), before - 1)
+    await page.keyboard.down('Space')
+    await page.getByText('Listening.').waitFor()
+    await page.keyboard.press('Escape')
+    await page.getByText('Hold Space to talk').waitFor()
+    await page.keyboard.up('Space')
+    assert.equal((await page.evaluate(() => window.cad.getState())).doc.parts.length, before - 1)
+
+    // Holding the button works too, and a quick tap explains itself.
+    const mic = await page.getByRole('button', { name: 'Hold to talk' }).boundingBox()
+    await page.mouse.move(mic.x + 10, mic.y + 10)
+    await page.mouse.down()
+    await page.getByText('Listening.').waitFor()
+    await page.mouse.up()
+    await page.getByText('Keep holding while you talk').waitFor()
+  }
 
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.waitForTimeout(300)
