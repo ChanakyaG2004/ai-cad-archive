@@ -8,7 +8,7 @@ import { BARS, startStub } from './stub-api.mjs'
 
 let stub: any, session: Session, agent: Agent, events: ChatEvent[], abort: AbortController
 const ask = (text: string, selectedId: string | null = null) =>
-  agent.run(text, { apiKey: 'test', bed: [256, 256, 256], unit: 'in', selectedId, signal: abort.signal, emit: (e) => events.push(e) })
+  agent.run(text, { apiKey: 'test', bed: [256, 256, 256], unit: 'in', askQuestions: true, selectedId, signal: abort.signal, emit: (e) => events.push(e) })
 const cube = (id: string, extra = {}) => ({ id, name: id, base: { kind: 'box', x: 10, y: 10, z: 10 }, ...extra })
 
 beforeEach(async () => {

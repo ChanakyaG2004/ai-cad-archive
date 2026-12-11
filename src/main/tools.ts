@@ -10,6 +10,7 @@ export interface AgentContext {
   bed: Vec3
   unit: Unit
   selectedId: string | null
+  askQuestions: boolean
   signal: AbortSignal
   emit: (event: ChatEvent) => void
 }

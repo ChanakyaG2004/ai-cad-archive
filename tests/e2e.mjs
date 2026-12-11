@@ -105,6 +105,22 @@ try {
   await button('Cylinder').click()
   await page.getByRole('heading', { name: 'Cylinder 1' }).waitFor()
   await shot('4-starters')
+  // A vague request gets a question, and tapping an answer builds it.
+  const ask = page.getByRole('textbox', { name: 'Describe what' })
+  ollama.replies.push(
+    { question: 'How big should the lid be?', options: ['40 × 40 × 3 mm', '60 × 60 × 4 mm'] },
+    { parts: [{ id: 'lid', name: 'Lid', base: { kind: 'box', x: 60, y: 60, z: 4 }, placement: { mode: 'at', position: [0, 80, 0] } }], reply: 'The lid is ready.' }
+  )
+  await ask.fill('Make a lid')
+  await page.keyboard.press('Enter')
+  await button('You decide').waitFor()
+  await shot('9-question')
+  await button('60 × 60 × 4 mm').click()
+  await page.getByText('The lid is ready.').waitFor()
+  assert.equal(await button('You decide').count(), 0)
+  await button('Undo').click()
+  await page.waitForFunction(() => window.cad.getState().then((s) => s.doc.parts.length === 2))
+
   await button('Settings').click()
   await page.getByText('qwen3.5:9b is recommended').waitFor()
   await shot('5-settings')

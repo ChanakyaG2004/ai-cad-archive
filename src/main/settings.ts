@@ -8,6 +8,7 @@ const schema = z.object({
   unit: z.enum(['mm', 'in']).catch('mm'),
   bed: z.tuple([z.number().min(10).max(5000), z.number().min(10).max(5000), z.number().min(10).max(5000)]).catch([256, 256, 256]),
   autoBuild: z.boolean().catch(true),
+  askQuestions: z.boolean().catch(true),
   provider: z.enum(['ollama', 'anthropic']).catch('ollama'),
   model: z.string().min(1).max(200).catch(RECOMMENDED_MODEL),
   /** Encrypted with a key held in the macOS Keychain / Windows DPAPI. */
@@ -27,8 +28,8 @@ export class SettingsStore {
   }
 
   view(): Settings {
-    const { unit, bed, autoBuild, provider, model, encryptedKey } = this.data
-    return { unit, bed, autoBuild, provider, model, hasApiKey: Boolean(encryptedKey || process.env.ANTHROPIC_API_KEY) }
+    const { unit, bed, autoBuild, askQuestions, provider, model, encryptedKey } = this.data
+    return { unit, bed, autoBuild, askQuestions, provider, model, hasApiKey: Boolean(encryptedKey || process.env.ANTHROPIC_API_KEY) }
   }
 
   /** The key never leaves the main process. */
@@ -43,11 +44,12 @@ export class SettingsStore {
     return process.env.ANTHROPIC_API_KEY ?? null
   }
 
-  save(patch: { unit?: unknown; bed?: unknown; autoBuild?: unknown; provider?: unknown; model?: unknown; apiKey?: unknown }): Settings {
+  save(patch: { unit?: unknown; bed?: unknown; autoBuild?: unknown; askQuestions?: unknown; provider?: unknown; model?: unknown; apiKey?: unknown }): Settings {
     const next = { ...this.data }
     if (patch.unit !== undefined) next.unit = schema.shape.unit.parse(patch.unit)
     if (patch.bed !== undefined) next.bed = schema.shape.bed.parse(patch.bed)
     if (patch.autoBuild !== undefined) next.autoBuild = schema.shape.autoBuild.parse(patch.autoBuild)
+    if (patch.askQuestions !== undefined) next.askQuestions = schema.shape.askQuestions.parse(patch.askQuestions)
     if (patch.provider !== undefined) next.provider = schema.shape.provider.parse(patch.provider)
     if (patch.model !== undefined) next.model = schema.shape.model.parse(patch.model)
     if (typeof patch.apiKey === 'string') {

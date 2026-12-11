@@ -1,6 +1,9 @@
 import { z } from 'zod'
 import type { Session } from './session'
+import { floatingParts } from '../shared/printability'
 import { parseLength } from '../shared/units'
+import { missingAmount, pickOption, type Question } from '../shared/vague'
+import { partLabels, unclearPart } from '../shared/which'
 import { AgentError, assumptionsSchema, jsonSchema, measure, partsSchema, type AgentContext } from './tools'
 
 /** Ollama on this computer. Nothing leaves the machine. */
@@ -17,6 +20,8 @@ const MODEL_HEADING = 'MODEL (lengths in mm)\n'
  */
 const replySchema = z.object({
   plan: z.string(),
+  question: z.string().optional(),
+  options: z.array(z.string()).optional(),
   parts: partsSchema,
   delete: z.array(z.string()).default(() => []),
   assumptions: assumptionsSchema,
@@ -77,12 +82,22 @@ function grammarSchema(node: unknown): unknown {
   }
   return out
 }
-const FORMAT = {
-  ...(grammarSchema(jsonSchema(replySchema)) as object),
+const makeFormat = (schema: z.ZodType) => ({
+  ...(grammarSchema(jsonSchema(schema)) as object),
   required: ['plan', 'parts', 'delete', 'assumptions', 'reply']
-}
+})
+const FORMAT = makeFormat(replySchema)
+/** Used when it may not ask: the fields don't exist, so it can't. */
+const FORMAT_NO_QUESTIONS = makeFormat(replySchema.omit({ question: true, options: true }))
+/** After this many questions about one request it has to build something. */
+const MAX_QUESTIONS = 2
 
-const SYSTEM = `You turn requests into parts for a 3D-printing CAD app. Answer with one JSON object:
+/**
+ * Must stay under about 2,000 tokens. Ollama saves a point to resume from right after the
+ * instructions only while they fit its first 2,048-token block. Past that it silently
+ * re-reads all of them for every request, which takes 10 seconds. tests/local-agent.test.ts checks.
+ */
+export const SYSTEM = `You turn requests into parts for a 3D-printing CAD app. Answer with one JSON object:
 {"plan": short working-out of the shapes and sizes, "parts": [parts to create or replace], "delete": [ids to remove], "assumptions": [values you chose yourself], "reply": one short sentence to the user}
 Write the JSON on one line, with no line breaks or spaces between items.
 
@@ -131,23 +146,33 @@ RULES
 - A hole from front to back uses face "front"; from side to side uses "left"; downwards uses "top".
 - Order: fillets and chamfers on outer edges first, then shell, then holes. Screw clearance holes: M3 = 3.4, M4 = 4.5, M5 = 5.5.
 - To remove a whole part use "delete". If nothing should change, leave parts and delete empty and answer in reply.
+- Ask only when a guess would probably be wrong: a new object with no size at all, a change with no amount ("make it bigger", "longer", "thinner"), or an unclear target. Then put "question" and 2 to 4 short "options" after the plan and leave parts empty. If any size was given, do not ask; choose the rest.
 - You cannot make screw threads, text or sculpted shapes. Say so in reply.
 
 EXAMPLES
-User: a 3 inch by 5 inch plate with a 10 mm post standing on it
-{"plan":"Plate x 3 in, y 5 in, thickness not given: 1/4 in. Post is a cylinder 10 mm across, height not given: 30 mm, on top of the plate.","parts":[{"id":"plate","name":"Plate","base":{"kind":"box","x":"3 in","y":"5 in","z":"1/4 in"},"features":[],"placement":{"mode":"at","position":[0,0,0]}},{"id":"post","name":"Post","base":{"kind":"cylinder","d":10,"h":30},"features":[],"placement":{"mode":"against","target":"plate","side":"top"}}],"delete":[],"assumptions":["Plate 1/4 in thick","Post 30 mm tall"],"reply":"Here's the plate with a post in the middle."}
+User: a 3 inch by 5 inch plate with a 10 mm peg standing on it
+{"plan":"Plate x 3 in, y 5 in, thickness not given: 1/4 in. Peg is a cylinder 10 mm across, height not given: 30 mm, on top of the plate.","parts":[{"id":"plate","name":"Plate","base":{"kind":"box","x":"3 in","y":"5 in","z":"1/4 in"},"features":[],"placement":{"mode":"at","position":[0,0,0]}},{"id":"peg","name":"Peg","base":{"kind":"cylinder","d":10,"h":30},"features":[],"placement":{"mode":"against","target":"plate","side":"top"}}],"delete":[],"assumptions":["Plate 1/4 in thick","Peg 30 mm tall"],"reply":"Here's the plate with a peg in the middle."}
 
 User: a 25 mm wheel, 8 thick, 5 mm axle hole, and 4 lightening holes
-{"plan":"Round, so a cylinder 25 across, 8 high. Axle hole 5 through the centre. 4 holes of 4 mm on a 16 mm circle, between the axle hole and the rim.","parts":[{"id":"wheel","name":"Wheel","base":{"kind":"cylinder","d":25,"h":8},"features":[{"type":"hole","face":"top","u":0,"v":0,"d":5,"depth":"through"},{"type":"hole","face":"top","u":0,"v":0,"d":4,"depth":"through","repeat":{"kind":"circular","count":4,"circleD":16}}],"placement":{"mode":"at","position":[0,0,0]}}],"delete":[],"assumptions":["Lightening holes 4 mm, 8 mm from the centre"],"reply":"Here's the wheel."}
+{"plan":"Round, so a cylinder 25 across, 8 high. Axle hole 5 in the centre. 4 holes of 4 mm on a 16 mm circle.","parts":[{"id":"wheel","name":"Wheel","base":{"kind":"cylinder","d":25,"h":8},"features":[{"type":"hole","face":"top","u":0,"v":0,"d":5,"depth":"through"},{"type":"hole","face":"top","u":0,"v":0,"d":4,"depth":"through","repeat":{"kind":"circular","count":4,"circleD":16}}],"placement":{"mode":"at","position":[0,0,0]}}],"delete":[],"assumptions":["4 mm holes on a 16 mm circle"],"reply":"Here's the wheel."}
+
+User: make a wheel
+{"plan":"No size given, so ask.","question":"How big should it be?","options":["30 mm across","60 mm across"],"parts":[],"delete":[],"assumptions":[],"reply":""}
 
 User: a flat T shape, 50 by 30 with 10 wide arms, 15 thick
-{"plan":"Draw the T on the bed as an outline, 50 by 30 with 10 wide arms, pull it up 15.","parts":[{"id":"t_block","name":"T block","base":{"kind":"extrude","points":[[-5,0],[5,0],[5,20],[25,20],[25,30],[-25,30],[-25,20],[-5,20]],"h":15},"features":[],"placement":{"mode":"at","position":[0,0,0]}}],"delete":[],"assumptions":[],"reply":"Here's the T shape."}`
+{"plan":"T outline on the bed, 50 by 30 with 10 wide arms, pulled up 15.","parts":[{"id":"t_block","name":"T block","base":{"kind":"extrude","points":[[-5,0],[5,0],[5,20],[25,20],[25,30],[-25,30],[-25,20],[-5,20]],"h":15},"features":[],"placement":{"mode":"at","position":[0,0,0]}}],"delete":[],"assumptions":[],"reply":"Here's the T shape."}`
 
+/** Matches the button in the window, and what people say instead of pressing it. */
+const YOU_DECIDE = /^\s*(you (decide|choose|pick)|whatever|anything|surprise me|i don'?t (care|mind|know))\b/i
+
+interface Outcome { reply: string; assumptions: string[]; question?: string; options: string[] }
 interface ChatMessage { role: 'system' | 'user' | 'assistant'; content: string }
 
 export class LocalAgent {
   /** Only the words: the current model is resent each time, so old JSON would just fill the context. */
   private recent: { user: string; reply: string }[] = []
+  /** A request we've asked about and not yet built. */
+  private open: { request: string; asked: number; options: string[] } | null = null
 
   private prepared: { model: string; at: number } | null = null
   private preparing: { model: string; done: Promise<void> } | null = null
@@ -188,14 +213,44 @@ export class LocalAgent {
 
   reset() {
     this.recent = []
+    this.open = null
   }
 
   async run(text: string, ctx: AgentContext & { model: string }): Promise<void> {
-    const reply = await this.session.transaction(() => this.attempt(text, ctx))
-    this.recent = [...this.recent, { user: text, reply }].slice(-4)
+    // An answer only makes sense together with the request it's about.
+    const request = this.open ? `${this.open.request}\nThey answered: ${pickOption(text, this.open.options)}` : text
+    const asked = this.open?.asked ?? 0
+    const mayAsk = ctx.askQuestions && asked < MAX_QUESTIONS && !YOU_DECIDE.test(text)
+    const question = mayAsk ? this.obviousQuestion(request, asked, ctx) : null
+    if (question) {
+      ctx.emit({ type: 'question', ...question })
+      this.open = { request: `${request}\nYou asked: ${question.text}`, asked: asked + 1, options: question.options }
+      return
+    }
+    const outcome = await this.session.transaction(() => this.attempt(request, mayAsk, ctx))
+    if (outcome.question) {
+      this.open = { request: `${request}\nYou asked: ${outcome.question}`, asked: asked + 1, options: outcome.options }
+    } else {
+      this.open = null
+      this.recent = [...this.recent, { user: request, reply: outcome.reply }].slice(-4)
+    }
   }
 
-  private async attempt(text: string, ctx: AgentContext & { model: string }): Promise<string> {
+  /** Questions that don't need the AI to think of them, so they come back instantly. */
+  private obviousQuestion(request: string, asked: number, ctx: AgentContext): Question | null {
+    const { parts } = this.session.doc
+    if (!parts.length) return null
+    if (!asked) {
+      const candidates = unclearPart(request, parts, ctx.selectedId)
+      if (candidates.length) return { text: 'Which one do you mean?', options: partLabels(candidates).slice(0, 8) }
+      return missingAmount(request, ctx.unit)
+    }
+    // "Make the post taller" can need both: which one, then how much.
+    const [original, ...rest] = request.split('\n')
+    return rest[0] === 'You asked: Which one do you mean?' && asked === 1 ? missingAmount(original, ctx.unit) : null
+  }
+
+  private async attempt(text: string, mayAsk: boolean, ctx: AgentContext & { model: string }): Promise<Outcome> {
     const selected = this.session.doc.parts.find((p) => p.id === ctx.selectedId)
     const earlier = this.recent.map((r) => `User: ${r.user}\nYou: ${r.reply}`).join('\n')
     const measured = measure(this.session, ctx.bed).parts.map(({ id, size_mm, min, max }) => ({ id, size_mm, min, max }))
@@ -207,7 +262,8 @@ export class LocalAgent {
           `${MODEL_HEADING}${JSON.stringify(this.session.doc.parts)}\n` +
           (measured.length ? `MEASURED\n${JSON.stringify(measured)}\n` : '') +
           (earlier ? `EARLIER\n${earlier}\n` : '') +
-          `SELECTED: ${selected?.id ?? 'none'}\n\nUser: ${text}`
+          `SELECTED: ${selected?.id ?? 'none'}\n\nUser: ${text}` +
+          (mayAsk ? '' : '\n(Do not ask anything. Choose sensible values for whatever is missing and build it.)')
       }
     ]
 
@@ -222,12 +278,16 @@ export class LocalAgent {
     for (let i = 0; i < MAX_ATTEMPTS; i++) {
       ctx.emit({ type: 'status', text: i === 0 ? 'Thinking' : 'That didn’t build, trying again' })
       // Reasoning first is several times slower but more careful, so save it for when quick answers fail.
-      const content = await this.chat(messages, ctx, i, i === MAX_ATTEMPTS - 1)
-      const problem = await this.apply(content, text, ctx)
+      const content = await this.chat(messages, mayAsk ? FORMAT : FORMAT_NO_QUESTIONS, ctx, i, i === MAX_ATTEMPTS - 1)
+      const problem = await this.apply(content, text, mayAsk, ctx)
       if (typeof problem !== 'string') {
+        if (problem.question) {
+          ctx.emit({ type: 'question', text: problem.question, options: problem.options })
+          return problem
+        }
         ctx.emit({ type: 'text', text: problem.reply })
         if (problem.assumptions.length) ctx.emit({ type: 'assumptions', items: problem.assumptions })
-        return problem.reply
+        return problem
       }
       messages.push(
         { role: 'assistant', content },
@@ -238,7 +298,7 @@ export class LocalAgent {
   }
 
   /** Returns the accepted reply, or a description of what was wrong with it. */
-  private async apply(content: string, text: string, ctx: AgentContext): Promise<string | { reply: string; assumptions: string[] }> {
+  private async apply(content: string, text: string, mayAsk: boolean, ctx: AgentContext): Promise<string | Outcome> {
     let json: unknown
     try {
       json = JSON.parse(content)
@@ -250,6 +310,11 @@ export class LocalAgent {
     const parsed = replySchema.safeParse(json)
     if (!parsed.success) return z.prettifyError(parsed.error)
     const { parts, assumptions, reply } = parsed.data
+    const question = parsed.data.question?.trim()
+    if (mayAsk && question && !parts.length) {
+      const options = [...new Set((parsed.data.options ?? []).map((o) => o.trim()))].filter((o) => o && o.length <= 60 && !YOU_DECIDE.test(o) && !/\b(custom|other|specify)\b/i.test(o))
+      return { question, options: options.slice(0, 4), reply: '', assumptions: [] }
+    }
     const dropped = droppedUnit(text, (json as { parts: unknown }).parts, this.session.doc.parts)
     if (dropped !== undefined) {
       return `You wrote ${dropped} without a unit, which means ${dropped} mm, but the user gave that size in inches or feet. Write it as text with the unit, like "${Math.abs(dropped)} in".`
@@ -264,25 +329,32 @@ export class LocalAgent {
     if (parts.length && !remove.length && parts.every(unchanged)) {
       return 'The parts you sent are identical to MODEL, so the request was not carried out.'
     }
+    const before = this.session.doc
+    const alreadyFloating = new Set(floatingParts(this.session.built).map((b) => b.id))
     try {
       if (parts.length) {
         ctx.emit({ type: 'status', text: 'Building' })
         await this.session.putParts(parts, false)
       }
+      const floating = floatingParts(this.session.built).find((b) => parts.some((p) => p.id === b.id) && !alreadyFloating.has(b.id))
+      if (floating && !/\b(float\w*|above|gap|apart|raise\w*|lift\w*|up)\b/i.test(text)) {
+        await this.session.restore(before)
+        return `"${floating.id}" floats in the air, ${floating.bounds.min[2]} mm above the bed and touching nothing. Place it "against" the part it rests on (side "top"), or at z = 0.`
+      }
       if (remove.length) await this.session.deleteParts(remove, false)
     } catch (e) {
       return e instanceof Error ? e.message : String(e)
     }
-    return { reply: reply.trim() || 'Done.', assumptions }
+    return { reply: reply.trim() || 'Done.', assumptions, options: [] }
   }
 
-  private async chat(messages: ChatMessage[], ctx: AgentContext & { model: string }, attempt: number, careful: boolean): Promise<string> {
+  private async chat(messages: ChatMessage[], format: object, ctx: AgentContext & { model: string }, attempt: number, careful: boolean): Promise<string> {
     const think = careful && (await canThink(ctx.model))
     const response = await request('/api/chat', {
       method: 'POST',
       signal: ctx.signal,
       body: JSON.stringify({
-        model: ctx.model, messages, format: FORMAT, stream: true, think, keep_alive: KEEP_LOADED_SECONDS,
+        model: ctx.model, messages, format, stream: true, think, keep_alive: KEEP_LOADED_SECONDS,
         // A little randomness on retries stops it repeating the same mistake.
         options: { temperature: attempt ? 0.4 : 0, num_ctx: CONTEXT_TOKENS, num_predict: 4096 }
       })

@@ -79,6 +79,7 @@ export class Agent {
       `<model>${JSON.stringify(this.session.doc.parts)}</model>\n` +
       `<measured>${JSON.stringify(measure(this.session, ctx.bed))}</measured>\n` +
       `<selected>${selected ? selected.id : 'none'}</selected>\n` +
+      `<questions>${ctx.askQuestions ? 'allowed' : 'not allowed: choose sensible values instead of asking'}</questions>\n` +
       `<display_unit>${ctx.unit}</display_unit>\n` +
       `<print_volume_mm>${ctx.bed.join(' x ')}</print_volume_mm>`
     this.push({ role: 'user', content: [{ type: 'text', text: context }, { type: 'text', text }] })

@@ -8,6 +8,7 @@ export function SettingsDialog({ settings, onClose, onSaved }: { settings: Setti
   const [unit, setUnit] = useState<Unit>(settings.unit)
   const [bed, setBed] = useState(settings.bed.map(String))
   const [autoBuild, setAutoBuild] = useState(settings.autoBuild)
+  const [askQuestions, setAskQuestions] = useState(settings.askQuestions)
   const [provider, setProvider] = useState<Provider>(settings.provider)
   const [model, setModel] = useState(settings.model)
   const [models, setModels] = useState<string[] | null | undefined>(undefined)
@@ -22,7 +23,7 @@ export function SettingsDialog({ settings, onClose, onSaved }: { settings: Setti
     const size = bed.map(Number)
     if (size.some((n) => !(n >= 10 && n <= 5000))) return setError('Print volume must be between 10 and 5000 mm on each side.')
     try {
-      onSaved(await window.cad.saveSettings({ unit, bed: size as Vec3, autoBuild, provider, model, ...(apiKey.trim() ? { apiKey } : {}) }))
+      onSaved(await window.cad.saveSettings({ unit, bed: size as Vec3, autoBuild, askQuestions, provider, model, ...(apiKey.trim() ? { apiKey } : {}) }))
       onClose()
     } catch (e) {
       setError(e instanceof Error ? e.message.replace(/^Error invoking.*?Error: /, '') : String(e))
@@ -76,6 +77,10 @@ export function SettingsDialog({ settings, onClose, onSaved }: { settings: Setti
         <label className="check">
           <input type="checkbox" checked={autoBuild} onChange={(e) => setAutoBuild(e.target.checked)} />
           Build as soon as I stop talking
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={askQuestions} onChange={(e) => setAskQuestions(e.target.checked)} />
+          Ask me when a request is too vague
         </label>
         {error && <p className="error">{error}</p>}
         <div className="actions">

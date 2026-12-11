@@ -121,21 +121,71 @@ globalThis.fetch = async (url, init) => {
   return realFetch(url, init)
 }
 
+const twoPosts = [{ ...cube('left_post', 10), placement: { mode: 'at', position: [-30, 0, 0] } }, { ...cube('right_post', 10), placement: { mode: 'at', position: [30, 0, 0] } }]
+// [name, starting parts, selected, request, then optionally an answer and what it should build]
+type AskCase = [string, unknown[], string | null, string, string?, ((s: Session) => void)?]
+const SHOULD_ASK: AskCase[] = [
+  ['box', [], null, 'make a box', '50 mm on every side', (s) => expect(sizes(s)).toEqual([50, 50, 50])],
+  ['bigger', [cube()], 'block', 'make it bigger', 'twice as big in every direction', (s) => expect(sizes(s)).toEqual([40, 40, 40])],
+  ['which post', twoPosts, null, 'make the post 5 mm taller', 'the left one', (s) => expect(s.built.map((b) => sizeOf(b)[2])).toEqual([15, 10])],
+  ['hook', [], null, 'I need a hook']
+]
+// Not for tuning, like HELD_OUT.
+const SHOULD_ASK_HELD_OUT: AskCase[] = [
+  ['cylinder', [], null, 'make me a cylinder', '20 mm across and 40 tall', (s) => near(s.built[0].volume, Math.PI * 100 * 40)],
+  ['thinner', [{ ...cube('plate'), base: { kind: 'box', x: 60, y: 60, z: 10 } }], 'plate', 'make this thinner', '6 mm', (s) => expect(sizes(s)).toEqual([60, 60, 6])],
+  ['bracket', [], null, 'design a bracket'],
+  ['which to delete', twoPosts, null, 'delete the post', 'the right one', (s) => expect(s.built.map((b) => b.id)).toEqual(['left_post'])],
+  ['hole size', [{ ...cube(), features: [{ type: 'hole', face: 'top', d: 6 }] }], 'block', 'change the hole size', '9 mm', (s) => near(s.built[0].volume, 8000 - Math.PI * 4.5 ** 2 * 20, 0.002)]
+]
+const SHOULD_NOT_ASK: typeof CASES = [
+  ['disc', [], 'a 50 mm disc', (s) => near(sizeOf(s.built[0])[0], 50)],
+  ['hole', [cube()], 'put a hole through the middle', (s) => expect(s.built[0].volume).toBeLessThan(7999)],
+  ['rounded cube', [], 'a 40 mm cube with rounded edges', (s) => expect(s.built[0].volume).toBeLessThan(63999)],
+  ['shelf', [], 'a shelf 200 mm long and 80 mm deep', (s) => expect(sorted(sizes(s)).slice(1)).toEqual([80, 200])]
+]
+
+describe.skipIf(!model)('asking', () => {
+  it.each([...SHOULD_ASK, ...SHOULD_ASK_HELD_OUT.map((c) => [`held-out ${c[0]}`, ...c.slice(1)] as AskCase)])('ask: %s', { timeout: 200_000 }, async (name, start, selectedId, prompt, answer, verify) => {
+    const session = new Session({ build, exportModel }, () => {})
+    if (start.length) await session.putParts(start.map((p) => partSchema.parse(p)))
+    const before = session.doc
+    const agent = new LocalAgent(session)
+    const questions: string[] = []
+    await agent.prepare(model!)
+    const say = (text: string) => agent.run(text, {
+      model: model!, bed: [256, 256, 256], unit: 'mm', askQuestions: true, signal: new AbortController().signal, selectedId,
+      emit: (e) => { if (e.type === 'question') questions.push(`${e.text} ${JSON.stringify(e.options)}`) }
+    })
+    try {
+      await say(prompt)
+      expect(questions).toHaveLength(1)
+      expect(session.doc).toBe(before)
+      if (answer) { await say(answer); verify!(session) }
+    } finally {
+      log(`[ask: ${name}] 0s: ${questions.join(' || ') || 'DID NOT ASK'}\n   ${JSON.stringify(session.doc.parts)}\n`)
+    }
+  })
+})
+
 describe.skipIf(!model)(`real model ${model}`, () => {
-  it.each([...CASES, ...MORE, ...HELD_OUT.map((c) => [`held-out: ${c[0]}`, c[1], c[2], c[3]] as typeof c)])('%s', { timeout: 400_000 }, async (_name, start, prompt, verify) => {
+  it.each([...CASES, ...MORE, ...SHOULD_NOT_ASK, ...HELD_OUT.map((c) => [`held-out: ${c[0]}`, c[1], c[2], c[3]] as typeof c)])('%s', { timeout: 400_000 }, async (_name, start, prompt, verify) => {
     const session = new Session({ build, exportModel }, () => {})
     if (start.length) await session.putParts(start.map((p) => partSchema.parse(p)))
     let said = ''
+    const agent = new LocalAgent(session)
+    const p = Date.now()
+    await agent.prepare(model!) // as the app does before anyone asks
     const t = Date.now()
     try {
-      await new LocalAgent(session).run(prompt, {
-        model: model!, bed: [256, 256, 256], unit: 'mm', signal: new AbortController().signal,
+      await agent.run(prompt, {
+        model: model!, bed: [256, 256, 256], unit: 'mm', askQuestions: true, signal: new AbortController().signal,
         selectedId: start.length ? (start[0] as { id: string }).id : null,
-        emit: (e) => { said += e.type === 'assumptions' ? ` ${JSON.stringify(e.items)}` : e.type === 'text' || /again/.test(e.text) ? ` ${e.text}` : '' }
+        emit: (e) => { said += e.type === 'question' ? ` ASKED: ${e.text}` : e.type === 'assumptions' ? ` ${JSON.stringify(e.items)}` : e.type === 'text' || /again/.test(e.text) ? ` ${e.text}` : '' }
       })
       verify(session)
     } finally {
-      log(`[${_name}] ${((Date.now() - t) / 1000).toFixed(0)}s:${said}\n   ${JSON.stringify(session.doc.parts)}\n`)
+      log(`[${_name}] ${((Date.now() - t) / 1000).toFixed(0)}s (prepared in ${((t - p) / 1000).toFixed(0)}s):${said}\n   ${JSON.stringify(session.doc.parts)}\n`)
     }
   })
 })

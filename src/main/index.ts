@@ -292,7 +292,7 @@ function registerIpc() {
   })
   ipcMain.handle('cancelChat', () => chatAbort?.abort())
   ipcMain.handle('chat', async (_e, text, selectedId): Promise<Result> => {
-    const { bed, unit, provider, model } = settings.view()
+    const { bed, unit, askQuestions, provider, model } = settings.view()
     const apiKey = provider === 'anthropic' ? settings.apiKey() : null
     if (provider === 'anthropic' && !apiKey) {
       return { ok: false, error: 'Add your Anthropic API key in Settings, or switch to Ollama, which is free.', openSettings: true }
@@ -302,7 +302,7 @@ function registerIpc() {
     try {
       const prompt = z.string().min(1).max(20_000).parse(text)
       const context = {
-        bed, unit, signal: abort.signal,
+        bed, unit, askQuestions, signal: abort.signal,
         selectedId: typeof selectedId === 'string' ? selectedId : null,
         emit: (event: ChatEvent) => send('chat', event)
       }

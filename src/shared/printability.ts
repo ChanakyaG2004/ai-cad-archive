@@ -4,6 +4,13 @@ import type { BuiltPart } from './types'
 export const sizeOf = (p: Pick<BuiltPart, 'bounds'>): Vec3 =>
   p.bounds.max.map((v, i) => v - p.bounds.min[i]) as Vec3
 
+/** Parts that touch neither the print bed nor any other part. */
+export function floatingParts(built: BuiltPart[]): BuiltPart[] {
+  const near = 0.01
+  return built.filter((a) => a.bounds.min[2] > near && !built.some((b) =>
+    b !== a && [0, 1, 2].every((k) => a.bounds.min[k] <= b.bounds.max[k] + near && b.bounds.min[k] <= a.bounds.max[k] + near)))
+}
+
 /** Things that would go wrong on a printer. Reported to both the user and the AI. */
 export function printWarnings(doc: CadDocument, built: BuiltPart[], bed: Vec3): { partId: string; message: string }[] {
   const warnings: { partId: string; message: string }[] = []

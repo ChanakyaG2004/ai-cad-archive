@@ -28,6 +28,8 @@ export interface Settings {
   bed: Vec3
   /** Build straight after speaking, without waiting for Enter. */
   autoBuild: boolean
+  /** Let the AI ask when a request is too vague to build. */
+  askQuestions: boolean
   provider: Provider
   /** The Ollama model to use. */
   model: string
@@ -49,6 +51,7 @@ export interface AppState {
 export type ChatEvent =
   | { type: 'text'; text: string }
   | { type: 'status'; text: string }
+  | { type: 'question'; text: string; options: string[] }
   | { type: 'assumptions'; items: string[] }
 
 export type Result = { ok: true } | { ok: false; error: string; openSettings?: boolean; cancelled?: boolean }
@@ -63,7 +66,7 @@ export interface Api {
   getSettings(): Promise<Settings>
   /** Models installed in Ollama, or null if it isn't running. */
   listModels(): Promise<string[] | null>
-  saveSettings(patch: { autoBuild?: boolean; unit?: Unit; bed?: Vec3; provider?: Provider; model?: string; apiKey?: string }): Promise<Settings>
+  saveSettings(patch: { autoBuild?: boolean; askQuestions?: boolean; unit?: Unit; bed?: Vec3; provider?: Provider; model?: string; apiKey?: string }): Promise<Settings>
   chat(text: string, selectedId: string | null): Promise<Result>
   cancelChat(): Promise<void>
   /** The user is about to ask for something, so get the AI ready. */

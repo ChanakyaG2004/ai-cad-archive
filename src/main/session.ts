@@ -69,6 +69,11 @@ export class Session {
     }, record)
   }
 
+  /** Go back to an earlier document inside a transaction, when a change turned out to be wrong. */
+  restore(doc: CadDocument) {
+    return this.edit(() => doc, false)
+  }
+
   deleteParts(ids: string[], record = true) {
     return this.edit((doc) => {
       for (const id of ids) {

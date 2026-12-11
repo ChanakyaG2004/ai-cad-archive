@@ -12,7 +12,7 @@ declare global {
   interface Window { cad: Api }
 }
 
-interface Message { role: 'user' | 'ai' | 'error'; text: string; assumptions?: string[]; openSettings?: boolean }
+interface Message { role: 'user' | 'ai' | 'error'; text: string; assumptions?: string[]; options?: string[]; openSettings?: boolean }
 
 const EXAMPLES = [
   'A 1 foot by 2 foot bar on top of a 2 foot by 1 foot bar',
@@ -80,6 +80,9 @@ function App({ initial, initialSettings }: { initial: AppState; initialSettings:
   }), [report])
   useEffect(() => window.cad.onChat((event) => {
     if (event.type === 'status') return setStatus(event.text)
+    if (event.type === 'question') {
+      return setMessages((all) => [...all, { role: 'ai', text: event.text, options: event.options }])
+    }
     setMessages((all) => {
       const last = all.at(-1)
       const ai: Message = last?.role === 'ai' ? last : { role: 'ai', text: '' }
@@ -182,6 +185,7 @@ function App({ initial, initialSettings }: { initial: AppState; initialSettings:
   }
 
   const working = sending || state.busy
+  const answering = Boolean(messages.at(-1)?.options)
   return (
     <div className={`app${isMac ? ' mac' : ''}`}>
       <header>
@@ -218,6 +222,11 @@ function App({ initial, initialSettings }: { initial: AppState; initialSettings:
             <div key={i} className={`message ${m.role}`}>
               {m.text && <p>{m.text.trim()}</p>}
               {m.assumptions && <div className="assumed"><b>I assumed</b><ul>{m.assumptions.map((a) => <li key={a}>{a}</li>)}</ul></div>}
+              {m.options && i === messages.length - 1 && !working && (
+                <div className="answers">
+                  {[...m.options, 'You decide'].map((o) => <button key={o} onClick={() => submit(o)}>{o}</button>)}
+                </div>
+              )}
               {m.openSettings && <button onClick={() => setShowSettings(true)}>Open Settings</button>}
             </div>
           ))}
@@ -227,7 +236,7 @@ function App({ initial, initialSettings }: { initial: AppState; initialSettings:
           {selected && <p className="context">About <b>{selected.name}</b></p>}
           <textarea
             ref={composer} value={draft} rows={3} autoFocus aria-label="Describe what to build or change"
-            placeholder={selected ? 'Make it 5 mm taller' : state.doc.parts.length ? 'What should change?' : 'What do you want to make?'}
+            placeholder={answering ? 'Answer here, or hold Space' : selected ? 'Make it 5 mm taller' : state.doc.parts.length ? 'What should change?' : 'What do you want to make?'}
             onChange={(e) => {
               if (!draft) void window.cad.prepareAi()
               setDraft(e.target.value)

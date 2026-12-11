@@ -17,6 +17,8 @@ Claude is an optional alternative in Settings (Cmd+,) and needs an Anthropic API
 Hold Space (or the mic button) to talk. Speech is recognised on this computer by Whisper, after a one-time 190 MB download inside the app.
 To include voice in the end-to-end test: `VOICE_MODEL=path/to/ggml-small.en-q5_1.bin npm run test:e2e`
 
+When a request is too vague to build, the app asks. Obvious gaps (`src/shared/vague.ts`, `src/shared/which.ts`) are caught instantly; the AI asks about the rest.
+
 To score a local model on real requests: `EVAL_MODEL=qwen3.5:9b npx vitest run tests/local-ai.test.ts`
 
 ## How it works

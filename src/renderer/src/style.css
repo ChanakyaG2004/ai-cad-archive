@@ -65,6 +65,7 @@ header { grid-column: 1 / -1; display: flex; align-items: center; justify-conten
 .message.user { align-self: flex-end; max-width: 90%; background: var(--tint); padding: 8px 11px; border-radius: 10px; }
 .message.error { color: var(--bad); display: grid; gap: 8px; justify-items: start; }
 .message.error button { color: var(--ink); }
+.answers { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .assumed { margin-top: 8px; color: var(--quiet); }
 .assumed b { color: var(--ink); font-weight: 600; }
 .assumed ul { padding-left: 16px; }
