@@ -7,12 +7,12 @@ import { formatLength, parseLength, type Unit } from '../../shared/units'
 const LABELS: Record<string, string> = {
   x: 'Width (X)', y: 'Depth (Y)', z: 'Height (Z)', d: 'Diameter', h: 'Height', d1: 'Bottom diameter', d2: 'Top diameter',
   sides: 'Sides', across: 'Across flats', u: 'Offset across', v: 'Offset up', depth: 'Hole depth', radius: 'Radius', size: 'Size',
-  thickness: 'Wall', t: 'Wall', nx: 'Columns', ny: 'Rows', dx: 'Column spacing', dy: 'Row spacing', count: 'Copies', circleD: 'Circle diameter',
+  topX: 'Top width', topY: 'Top depth', thickness: 'Wall', t: 'Wall', nx: 'Columns', ny: 'Rows', dx: 'Column spacing', dy: 'Row spacing', count: 'Copies', circleD: 'Circle diameter',
   at: 'Position', rotate: 'Rotation', position: 'Position', offset: 'Offset', counterbore: 'Counterbore', countersink: 'Countersink'
 }
 const NOT_LENGTHS = new Set(['sides', 'nx', 'ny', 'count', 'rotate'])
 const SHAPE_NAMES: Record<Shape['kind'], string> = {
-  box: 'Box', cylinder: 'Cylinder', cone: 'Cone', sphere: 'Sphere', prism: 'Prism', angle: 'Angle', channel: 'Channel', extrude: 'Extruded outline', revolve: 'Revolved outline'
+  box: 'Box', cylinder: 'Cylinder', cone: 'Cone', sphere: 'Sphere', prism: 'Prism', gable: 'Pitched roof', taper: 'Tapered block', wedge: 'Ramp', dome: 'Dome', arch: 'Arch', angle: 'Angle', channel: 'Channel', extrude: 'Extruded outline', revolve: 'Revolved outline'
 }
 
 type Path = (string | number)[]
@@ -101,7 +101,7 @@ export function Inspector({ state, settings, selected, onSelect, onError }: Prop
       commit={(v) => put(setAt(selected!, [...root, ...f.path], v))}
     />
   ))
-  const targetName = selected?.placement.mode === 'against'
+  const targetName = selected && selected.placement.mode !== 'at'
     ? state.doc.parts.find((p) => p.id === (selected.placement as { target: string }).target)?.name : undefined
 
   return (
@@ -158,6 +158,9 @@ export function Inspector({ state, settings, selected, onSelect, onError }: Prop
           {selected.placement.mode === 'against' && <p className="quiet">Touching the {selected.placement.side} of {targetName}</p>}
           {(() => {
             const p = selected.placement
+            if (p.mode === 'face') {
+              return <p className="quiet">{selected.cut ? 'Cut into' : 'Attached to'} the {p.sides.join(', ')} of {targetName}{p.at.length * p.sides.length > 1 ? `, ${p.at.length * p.sides.length} places` : ''}</p>
+            }
             const key = p.mode === 'at' ? 'position' : 'offset'
             const values = p.mode === 'at' ? p.position : p.offset
             return values.map((value, i) => (

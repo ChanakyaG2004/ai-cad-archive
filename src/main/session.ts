@@ -79,11 +79,17 @@ export class Session {
       for (const id of ids) {
         if (!doc.parts.some((p) => p.id === id)) throw new Error(`There is no part "${id}".`)
       }
+      // Windows go with their wall: anything attached to a side of a deleted part goes too.
+      const gone = new Set(ids)
+      for (let size = 0; size !== gone.size;) {
+        size = gone.size
+        for (const p of doc.parts) if (p.placement.mode === 'face' && gone.has(p.placement.target)) gone.add(p.id)
+      }
       const parts = doc.parts
-        .filter((p) => !ids.includes(p.id))
+        .filter((p) => !gone.has(p.id))
         .map((p): Part => {
           // Parts that rested on a deleted part stay where they are.
-          if (p.placement.mode !== 'against' || !ids.includes(p.placement.target)) return p
+          if (p.placement.mode !== 'against' || !gone.has(p.placement.target)) return p
           return { ...p, placement: { mode: 'at', position: this.built.find((b) => b.id === p.id)!.origin } }
         })
       return { ...doc, parts }

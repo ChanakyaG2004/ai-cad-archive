@@ -11,6 +11,8 @@ export interface BuiltPart {
   volume: number
   /** Disconnected pieces; more than 1 is usually a mistake. */
   pieces: number
+  /** How many times the part is repeated. */
+  copies: number
   positions: Float32Array
   normals: Float32Array
   indices: Uint32Array

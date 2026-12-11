@@ -63,6 +63,14 @@ describe('shapes', () => {
     ['hexagon', { kind: 'prism', sides: 6, across: 10, h: 5 }, 50 * Math.sqrt(3) * 5],
     ['angle', { kind: 'angle', x: 40, y: 20, z: 30, t: 4 }, (40 + 26) * 4 * 20],
     ['channel', { kind: 'channel', x: 30, y: 100, z: 20, t: 3 }, 19200],
+    ['gable', { kind: 'gable', x: 40, y: 20, z: 10 }, 4000],
+    ['gable the other way', { kind: 'gable', x: 40, y: 20, z: 10, ridge: 'y' }, 4000],
+    ['wedge', { kind: 'wedge', x: 40, y: 20, z: 10 }, 4000],
+    ['frustum', { kind: 'taper', x: 20, y: 20, z: 12, topX: 10, topY: 10 }, 2800],
+    ['half ball', { kind: 'dome', d: 20, h: 10 }, (2 / 3) * Math.PI * 1000],
+    ['shallow dome', { kind: 'dome', d: 20, h: 4 }, (Math.PI * 4 * (300 + 16)) / 6],
+    ['tall dome', { kind: 'dome', d: 20, h: 25 }, Math.PI * 100 * 15 + (2 / 3) * Math.PI * 1000],
+    ['arch', { kind: 'arch', x: 10, y: 4, z: 20 }, (10 * 15 + Math.PI * 12.5) * 4],
     ['L profile', { kind: 'extrude', points: [[0, 0], [20, 0], [20, 5], [5, 5], [5, 20], [0, 20]], h: 10 }, 1750],
     ['clockwise profile', { kind: 'extrude', points: [[0, 0], [0, 10], [10, 10], [10, 0]], h: 10 }, 1000],
     ['revolved ring', { kind: 'revolve', points: [[5, 0], [10, 0], [10, 4], [5, 4]] }, Math.PI * 75 * 4]
@@ -154,6 +162,62 @@ describe('bad requests fail with an explanation instead of bad geometry', () => 
   })
   it('keeps working after failures', async () => {
     expect((await one(cube)).volume).toBeCloseTo(1000, 6)
+  })
+})
+
+describe('attaching to sides', () => {
+  const body = { id: 'body', name: 'Body', base: { kind: 'box', x: 100, y: 60, z: 50 } }
+  const on = (extra: object, base: object = { kind: 'box', x: 10, y: 2, z: 20 }) =>
+    ({ id: 'bit', name: 'Bit', base, placement: { mode: 'face', target: 'body', ...extra } })
+  it('0, 50 and 100 percent mean flush, centred, flush, seen facing each side', async () => {
+    const at = async (side: string, a: number[]) => (await build(doc(body, on({ sides: [side], at: [a] }))))[1].bounds
+    expect(await at('front', [0, 0])).toEqual({ min: [-50, -32, 0], max: [-40, -30, 20] })
+    expect(await at('front', [100, 100])).toEqual({ min: [40, -32, 30], max: [50, -30, 50] })
+    expect(await at('right', [0, 0])).toEqual({ min: [50, -30, 0], max: [52, -20, 20] })
+    expect(await at('back', [0, 0])).toEqual({ min: [40, 30, 0], max: [50, 32, 20] })
+    expect(await at('left', [0, 0])).toEqual({ min: [-52, 20, 0], max: [-50, 30, 20] })
+    expect(await at('top', [50, 0])).toEqual({ min: [-5, -30, 50], max: [5, -28, 70] })
+  })
+  it('repeats for every side, position and copy of the target', async () => {
+    const d = doc(body, on({ sides: ['front', 'back'], at: [[10, 50], [50, 50], [90, 50]] }),
+      { id: 'knob', name: 'Knob', base: { kind: 'sphere', d: 1 }, placement: { mode: 'face', target: 'bit', sides: ['front'] } })
+    const b = await build(d)
+    expect(b.map((p) => p.copies)).toEqual([1, 6, 6])
+    expect(b[1].volume).toBeCloseTo(6 * 400, 3)
+  })
+  it('cuts into its target and disappears', async () => {
+    const b = await build(doc(body, { ...on({ sides: ['front', 'left'] }), cut: true }))
+    expect(b).toHaveLength(1)
+    expect(b[0].volume).toBeCloseTo(300000 - 2 * 10 * 20 * 1.99, 1)
+  })
+  it('a cut into a curve leaves no skin over the opening', async () => {
+    const can = { id: 'body', name: 'Can', base: { kind: 'cylinder', d: 40, h: 50 } }
+    const [b] = await build(doc(can, { ...on({ sides: ['front'] }, { kind: 'box', x: 20, y: 3, z: 10 }), cut: true }))
+    // Nothing of the can may remain in front of the opening.
+    const inFront = Array.from({ length: b.positions.length / 3 }, (_, i) => Array.from(b.positions.slice(i * 3, i * 3 + 3)))
+      .filter(([x, y, z]) => Math.abs(x) < 9 && y < -18 && z > 21 && z < 29)
+    expect(inFront).toEqual([])
+    expect(b.pieces).toBe(1)
+  })
+  it('settles onto slopes and curves', async () => {
+    const roof = { id: 'body', name: 'Roof', base: { kind: 'gable', x: 100, y: 60, z: 30 } }
+    const chimney = (await build(doc(roof, on({ sides: ['top'], at: [[50, 80]] }, { kind: 'box', x: 8, y: 8, z: 30 }))))[1].bounds
+    // Its far edge is at y = 30 - 10.4 + ..., where the roof has dropped; the base must be at or below the slope there.
+    expect(chimney.min[2]).toBeLessThanOrEqual(30 - chimney.max[1] + 0.5)
+    expect(chimney.max[2]).toBeGreaterThan(30)
+    const can = { id: 'body', name: 'Can', base: { kind: 'cylinder', d: 40, h: 50 } }
+    const badge = (await build(doc(can, on({ sides: ['front'] }, { kind: 'box', x: 30, y: 2, z: 10 }))))[1].bounds
+    expect(badge.min[1]).toBeLessThan(-20)
+  })
+  it('follows its target and explains mistakes', async () => {
+    const big = { ...body, base: { kind: 'box', x: 100, y: 80, z: 50 } }
+    expect((await build(doc(big, on({ sides: ['front'] }))))[1].bounds.max[1]).toBe(-40)
+    await expect(build(doc({ ...on({ sides: ['top'] }), id: 'a' }))).rejects.toThrow(/doesn't exist/)
+    await expect(build(doc({ ...body, cut: true }))).rejects.toThrow(/must be attached/)
+  })
+  it('exports copies as one watertight solid', async () => {
+    const d = doc(body, on({ sides: ['front', 'back'], at: [[10, 50], [90, 50]] }), { ...on({ sides: ['top'] }, { kind: 'cylinder', d: 10, h: 5 }), id: 'hole', cut: true })
+    expect(openEdges(stlMesh(await exportModel(d, 'stl', null)))).toBe(0)
   })
 })
 

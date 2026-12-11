@@ -29,7 +29,7 @@ export function printWarnings(doc: CadDocument, built: BuiltPart[], bed: Vec3): 
     if (sorted[0] < 0.4) {
       warnings.push({ partId: part.id, message: `${part.name} is thinner than 0.4 mm, about one nozzle width` })
     }
-    if (b.pieces > 1) {
+    if (b.pieces > b.copies) {
       warnings.push({ partId: part.id, message: `${part.name} is made of ${b.pieces} disconnected pieces` })
     }
   }

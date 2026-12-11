@@ -39,6 +39,15 @@ export const shapeSchema = z.discriminatedUnion('kind', [
     .describe('L-section: a flat leg x wide on the bed and an upright leg z tall at its left edge, both t thick, running y long'),
   z.object({ kind: z.literal('channel'), x: size, y: size, z: size, t: size })
     .describe('U-section open at the top: x wide and z tall outside, walls and floor t thick, running y long'),
+  z.object({ kind: z.literal('gable'), x: size, y: size, z: size, ridge: z.enum(['x', 'y']).default('x') })
+    .describe('Pitched roof or tent: a triangular prism whose ridge runs along X or Y'),
+  z.object({ kind: z.literal('taper'), x: size, y: size, z: size, topX: sizeOrZero, topY: sizeOrZero })
+    .describe('Box whose top is a different size: hip roof, pyramid (topX = topY = 0), plinth, cab'),
+  z.object({ kind: z.literal('wedge'), x: size, y: size, z: size })
+    .describe('Ramp: zero height at the front rising to z at the back'),
+  z.object({ kind: z.literal('dome'), d: size, h: size }).describe('Rounded cap, flat underneath'),
+  z.object({ kind: z.literal('arch'), x: size, y: size, z: size })
+    .describe('Upright slab seen from the front as a rectangle with a round top, like an arched door or window'),
   z.object({ kind: z.literal('extrude'), points: z.array(z.tuple([length, length])).min(3).max(400), h: size })
     .describe('Closed XY polygon extruded up by h. Do not repeat the first point'),
   z.object({ kind: z.literal('revolve'), points: z.array(z.tuple([sizeOrZero, length])).min(3).max(400) })
@@ -88,8 +97,8 @@ export const featureSchema = z.discriminatedUnion('type', [
 
 const align = z.enum(['min', 'center', 'max']).default('center')
 
-export const placementSchema = z.discriminatedUnion('mode', [
-  z.object({ mode: z.literal('at'), position: vec3 }),
+export const simplePlacementSchema = z.discriminatedUnion('mode', [
+  z.object({ mode: z.literal('at'), position: vec3, also: z.array(vec3).max(100).optional().describe('More copies at these positions') }),
   z.object({
     mode: z.literal('against'),
     target: z.string(),
@@ -102,19 +111,36 @@ export const placementSchema = z.discriminatedUnion('mode', [
   )
 ])
 
+const percent = z.number().min(-100).max(200)
+const facePlacement = z.object({
+  mode: z.literal('face'),
+  target: z.string(),
+  sides: z.array(face).min(1).max(6),
+  at: z.array(z.tuple([percent, percent])).min(1).max(100).default(() => [[50, 50] as [number, number]]),
+  sink: length.default(0)
+}).describe(
+  'Attached to one or more sides of another part, once per side, per "at" and per copy of the target. ' +
+  'The part is modelled facing front and turned to suit the side. "at" is [across, up] in percent, seen facing that side: ' +
+  '0 = flush with the left/bottom edge, 50 = centred, 100 = flush with the right/top edge. On top and bottom, "up" runs front to back. ' +
+  'It settles onto sloped and round surfaces; sink pushes it in further'
+)
+
 export const partSchema = z.object({
   id: z.string().regex(/^[a-zA-Z0-9_-]{1,40}$/, 'use letters, digits, _ or -, at most 40 characters'),
   name: z.string().min(1).max(80),
   base: shapeSchema,
   features: z.array(featureSchema).max(100).default(() => []).describe('Applied in order to the base'),
   rotate: angles.default(zero).describe('Rotates the finished part; degrees about X, then Y, then Z'),
-  placement: placementSchema.default(() => ({ mode: 'at' as const, position: zero() }))
+  placement: z.discriminatedUnion('mode', [...simplePlacementSchema.options, facePlacement])
+    .default(() => ({ mode: 'at' as const, position: zero() })),
+  cut: z.boolean().default(false).describe('Removes this shape from the part it is attached to instead of adding it. Only with "face" placement'),
+  color: z.string().regex(/^#[0-9a-f]{6}$/).optional()
 })
 
 export const documentSchema = z.object({
   format: z.literal('ai-cad'),
   version: z.literal(1),
-  parts: z.array(partSchema).max(200)
+  parts: z.array(partSchema).max(300)
 })
 
 export type Vec3 = [number, number, number]

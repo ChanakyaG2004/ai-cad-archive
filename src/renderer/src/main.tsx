@@ -63,7 +63,7 @@ function App({ initial, initialSettings }: { initial: AppState; initialSettings:
   }, [])
   useEffect(() => viewport.current?.setBed(settings.bed), [settings.bed])
   useEffect(() => {
-    viewport.current?.setParts(state.built)
+    viewport.current?.setParts(state.built, Object.fromEntries(state.doc.parts.flatMap((p) => (p.color ? [[p.id, p.color]] : []))))
     if (viewport.current?.needsFit()) viewport.current.fit()
   }, [state.built])
   useEffect(() => viewport.current?.select(selected?.id ?? null), [selected?.id, state.built])
@@ -177,7 +177,7 @@ function App({ initial, initialSettings }: { initial: AppState; initialSettings:
     const half = (base.kind === 'box' ? base.x : 30) / 2
     const id = `${base.kind}_${n}`
     const r = await window.cad.putPart({
-      id, name: `${label} ${n}`, base, features: [], rotate: [0, 0, 0],
+      id, name: `${label} ${n}`, base, features: [], rotate: [0, 0, 0], cut: false,
       placement: { mode: 'at', position: [right === null ? 0 : right + half, 0, 0] }
     })
     report(r)

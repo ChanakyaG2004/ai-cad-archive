@@ -122,7 +122,10 @@ export class Viewport {
     this.render()
   }
 
-  setParts(parts: BuiltPart[]) {
+  private colors: Record<string, string> = {}
+
+  setParts(parts: BuiltPart[], colors: Record<string, string> = {}) {
+    this.colors = colors
     const keep = new Set(parts.map((p) => p.id))
     for (const [id, entry] of this.entries) if (!keep.has(id)) this.remove(id, entry)
     for (const part of parts) {
@@ -169,7 +172,8 @@ export class Viewport {
     order.forEach((id, i) => {
       const entry = this.entries.get(id)!
       const on = id === this.selected
-      entry.mesh.material.color.setHex(on ? 0xf08a4b : PART_COLORS[i % PART_COLORS.length])
+      if (!on && this.colors[id]) entry.mesh.material.color.set(this.colors[id])
+      else entry.mesh.material.color.setHex(on ? 0xf08a4b : PART_COLORS[i % PART_COLORS.length])
       entry.edges.material.color.setHex(on ? 0x7a2e05 : this.dark.matches ? 0x14181b : 0x2b3338)
     })
     this.render()
