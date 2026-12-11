@@ -1,0 +1,194 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { gridFor } from '../../shared/grid'
+import type { Shape } from '../../shared/schema'
+import type { Api, AppState, ExportFormat, Result, Settings } from '../../shared/types'
+import { Inspector } from './Inspector'
+import { SettingsDialog } from './SettingsDialog'
+import { Viewport, type View } from './viewport'
+
+declare global {
+  interface Window { cad: Api }
+}
+
+interface Message { role: 'user' | 'ai' | 'error'; text: string; assumptions?: string[]; openSettings?: boolean }
+
+const EXAMPLES = [
+  'A 1 foot by 2 foot bar on top of a 2 foot by 1 foot bar',
+  'A 60 mm square box, 30 mm tall, open on top with 2 mm walls',
+  'A wall hook plate with two countersunk M4 holes'
+]
+const STARTERS: { label: string; base: Shape }[] = [
+  { label: 'Box', base: { kind: 'box', x: 40, y: 40, z: 20 } },
+  { label: 'Cylinder', base: { kind: 'cylinder', d: 30, h: 30 } }
+]
+const isMac = navigator.userAgent.includes('Mac')
+
+function App({ initial, initialSettings }: { initial: AppState; initialSettings: Settings }) {
+  const [state, setState] = useState(initial)
+  const [settings, setSettings] = useState(initialSettings)
+  const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [messages, setMessages] = useState<Message[]>([])
+  const [status, setStatus] = useState('')
+  const [draft, setDraft] = useState('')
+  const [sending, setSending] = useState(false)
+  const [showSettings, setShowSettings] = useState(false)
+  const [toast, setToast] = useState('')
+  const host = useRef<HTMLDivElement>(null)
+  const viewport = useRef<Viewport | null>(null)
+  const log = useRef<HTMLDivElement>(null)
+  const composer = useRef<HTMLTextAreaElement>(null)
+
+  const selected = state.doc.parts.find((p) => p.id === selectedId)
+  const report = useCallback((r: Result) => { if (!r.ok) setToast(r.error) }, [])
+
+  useEffect(() => {
+    const v = (viewport.current = new Viewport(host.current!, setSelectedId))
+    return () => v.dispose()
+  }, [])
+  useEffect(() => viewport.current?.setBed(settings.bed), [settings.bed])
+  useEffect(() => {
+    viewport.current?.setParts(state.built)
+    if (viewport.current?.needsFit()) viewport.current.fit()
+  }, [state.built])
+  useEffect(() => viewport.current?.select(selected?.id ?? null), [selected?.id, state.built])
+
+  useEffect(() => window.cad.onState(setState), [])
+  useEffect(() => { setMessages([]); setSelectedId(null); viewport.current?.look('iso') }, [state.docKey])
+  useEffect(() => window.cad.onMenu((command) => {
+    if (command === 'settings') return setShowSettings(true)
+    if (command === 'fit') return viewport.current?.fit()
+    // Cmd+Z in a text box should undo typing, not the model.
+    const el = document.activeElement
+    if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) document.execCommand(command)
+    else void window.cad[command]().then(report)
+  }), [report])
+  useEffect(() => window.cad.onChat((event) => {
+    if (event.type === 'status') return setStatus(event.text)
+    setMessages((all) => {
+      const last = all.at(-1)
+      const ai: Message = last?.role === 'ai' ? last : { role: 'ai', text: '' }
+      const next = event.type === 'text'
+        ? { ...ai, text: ai.text + event.text }
+        : { ...ai, text: ai.text && !/\s$/.test(ai.text) ? ai.text + '\n' : ai.text, assumptions: [...new Set([...(ai.assumptions ?? []), ...event.items])] }
+      return [...(last?.role === 'ai' ? all.slice(0, -1) : all), next]
+    })
+  }), [])
+  useEffect(() => { log.current?.scrollTo({ top: log.current.scrollHeight }) }, [messages, status])
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(''), 8000)
+    return () => clearTimeout(t)
+  }, [toast])
+
+  const submit = async (text = draft) => {
+    text = text.trim()
+    if (!text || sending || state.busy) return
+    setDraft('')
+    setSending(true)
+    setStatus('Thinking')
+    setMessages((m) => [...m, { role: 'user', text }])
+    const r = await window.cad.chat(text, selected?.id ?? null)
+    setSending(false)
+    setStatus('')
+    if (!r.ok) {
+      // The model was rolled back, so drop any half-finished reply that claims otherwise.
+      setMessages((m) => [...(m.at(-1)?.role === 'ai' ? m.slice(0, -1) : m), { role: 'error', text: r.error, openSettings: r.openSettings }])
+      setDraft((d) => d || text)
+    }
+    composer.current?.focus()
+  }
+
+  const addStarter = async ({ label, base }: (typeof STARTERS)[number]) => {
+    const taken = new Set(state.doc.parts.map((p) => p.id))
+    let n = 1
+    while (taken.has(`${base.kind}_${n}`)) n++
+    const right = state.built.length ? Math.max(...state.built.map((b) => b.bounds.max[0])) + 10 : null
+    const half = (base.kind === 'box' ? base.x : 30) / 2
+    const id = `${base.kind}_${n}`
+    const r = await window.cad.putPart({
+      id, name: `${label} ${n}`, base, features: [], rotate: [0, 0, 0],
+      placement: { mode: 'at', position: [right === null ? 0 : right + half, 0, 0] }
+    })
+    report(r)
+    if (r.ok) setSelectedId(id)
+  }
+
+  const working = sending || state.busy
+  return (
+    <div className={`app${isMac ? ' mac' : ''}`}>
+      <header>
+        <strong>{state.fileName}{state.dirty && <span title="Unsaved changes"> •</span>}</strong>
+        <div className="tools">
+          {STARTERS.map((s) => <button key={s.label} disabled={working} onClick={() => addStarter(s)}>{s.label}</button>)}
+          <span className="gap" />
+          <button disabled={working || !state.canUndo} onClick={() => window.cad.undo().then(report)}>Undo</button>
+          <button disabled={working || !state.canRedo} onClick={() => window.cad.redo().then(report)}>Redo</button>
+          <span className="gap" />
+          <select
+            aria-label="Export" value="" disabled={working || !state.doc.parts.length}
+            onChange={(e) => window.cad.exportModel(e.target.value as ExportFormat, null).then(report)}
+          >
+            <option value="" disabled hidden>Export</option>
+            <option value="3mf">3MF, separate parts</option>
+            <option value="stl">STL, one solid</option>
+            <option value="step">STEP, for other CAD</option>
+          </select>
+          <button onClick={() => setShowSettings(true)}>Settings</button>
+        </div>
+      </header>
+
+      <section className="chat">
+        <div className="log" ref={log} aria-live="polite">
+          {messages.length === 0 && (
+            <div className="intro">
+              <h1>Describe a part.</h1>
+              <p>Give the sizes you care about. Anything you leave out gets a sensible value that you can change.</p>
+              {EXAMPLES.map((e) => <button key={e} onClick={() => { setDraft(e); composer.current?.focus() }}>{e}</button>)}
+            </div>
+          )}
+          {messages.map((m, i) => (
+            <div key={i} className={`message ${m.role}`}>
+              {m.text && <p>{m.text.trim()}</p>}
+              {m.assumptions && <div className="assumed"><b>I assumed</b><ul>{m.assumptions.map((a) => <li key={a}>{a}</li>)}</ul></div>}
+              {m.openSettings && <button onClick={() => setShowSettings(true)}>Open Settings</button>}
+            </div>
+          ))}
+          {working && status && <p className="status">{status}…</p>}
+        </div>
+        <form className="composer" onSubmit={(e) => { e.preventDefault(); void submit() }}>
+          {selected && <p className="context">About <b>{selected.name}</b></p>}
+          <textarea
+            ref={composer} value={draft} rows={3} autoFocus aria-label="Describe what to build or change"
+            placeholder={selected ? 'Make it 5 mm taller' : state.doc.parts.length ? 'What should change?' : 'What do you want to make?'}
+            onChange={(e) => setDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit() }
+            }}
+          />
+          {sending
+            ? <button type="button" onClick={() => window.cad.cancelChat()}>Stop</button>
+            : <button className="primary" disabled={!draft.trim() || working}>Build</button>}
+        </form>
+      </section>
+
+      <main>
+        <div className="canvas" ref={host} />
+        <nav className="views" aria-label="Camera">
+          {(['iso', 'top', 'front', 'right'] as View[]).map((v) => (
+            <button key={v} onClick={() => viewport.current?.look(v)}>{v === 'iso' ? '3D' : v[0].toUpperCase() + v.slice(1)}</button>
+          ))}
+        </nav>
+        <p className="bed">Print bed {settings.bed[0]} × {settings.bed[1]} mm, grid squares {gridFor(settings.bed, state.built).step} mm</p>
+        {toast && <div className="toast" role="alert"><p>{toast}</p><button onClick={() => setToast('')}>Dismiss</button></div>}
+      </main>
+
+      <Inspector state={state} settings={settings} selected={selected} onSelect={setSelectedId} onError={setToast} />
+      {showSettings && <SettingsDialog settings={settings} onSaved={setSettings} onClose={() => setShowSettings(false)} />}
+    </div>
+  )
+}
+
+void Promise.all([window.cad.getState(), window.cad.getSettings()]).then(([initial, initialSettings]) =>
+  createRoot(document.getElementById('root')!).render(<App initial={initial} initialSettings={initialSettings} />)
+)

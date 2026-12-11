@@ -1,0 +1,16 @@
+appId: com.aicad.app
+productName: AI CAD
+directories: { output: dist }
+files: [out/**, package.json]
+# The geometry engine loads its WebAssembly from disk inside a worker thread.
+asarUnpack: ['node_modules/replicad-opencascadejs/**']
+fileAssociations:
+  - { ext: aicad, name: AI CAD model, role: Editor }
+mac:
+  target: [dmg]
+  category: public.app-category.graphics-design
+  # Ad-hoc signature: runs on this Mac. Replace with a Developer ID and notarize before sharing.
+  identity: '-'
+  hardenedRuntime: false
+win:
+  target: [nsis]

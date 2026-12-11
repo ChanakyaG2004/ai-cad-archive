@@ -1,0 +1,293 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell, type MenuItemConstructorOptions } from 'electron'
+import { readFile, rename, writeFile } from 'node:fs/promises'
+import { basename, extname, join } from 'node:path'
+import { z } from 'zod'
+import { documentSchema, emptyDocument, partSchema } from '../shared/schema'
+import type { ChatEvent, ExportFormat, MenuCommand, Result } from '../shared/types'
+import { Agent, explainError } from './agent'
+import { WorkerKernel } from './kernel/client'
+import { listModels, LocalAgent } from './local-agent'
+import createKernelWorker from './kernel/worker?nodeWorker'
+import { Session } from './session'
+import { SettingsStore } from './settings'
+
+const FILE_FILTER = [{ name: 'AI CAD model', extensions: ['aicad'] }]
+const isMac = process.platform === 'darwin'
+
+let window: BrowserWindow | null = null
+let settings: SettingsStore
+let chatAbort: AbortController | null = null
+
+const send = (channel: string, payload: unknown) => {
+  if (window && !window.isDestroyed()) window.webContents.send(channel, payload)
+}
+
+const session = new Session(
+  new WorkerKernel(() => createKernelWorker({})),
+  () => {
+    send('state', session.state())
+    window?.setDocumentEdited(session.dirty)
+    window?.setTitle(`${session.state().fileName}${session.dirty && !isMac ? ' *' : ''} - AI CAD`)
+  },
+  (path) => basename(path, extname(path))
+)
+const agent = new Agent(session)
+const localAgent = new LocalAgent(session)
+const forgetConversation = () => {
+  agent.reset()
+  localAgent.reset()
+}
+
+async function attempt(fn: () => Promise<unknown>): Promise<Result> {
+  try {
+    await fn()
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, error: e instanceof z.ZodError ? z.prettifyError(e) : e instanceof Error ? e.message : String(e) }
+  }
+}
+
+const whenIdle = (fn: () => Promise<unknown>) =>
+  attempt(() => {
+    if (session.busy) throw new Error('Wait for the AI to finish, or stop it first.')
+    return fn()
+  })
+
+// ---- Files ----
+
+/** Write beside the target, then swap, so a crash never leaves a half-written file. */
+async function writeSafely(path: string, data: string | Uint8Array) {
+  const temp = `${path}.tmp-${process.pid}`
+  await writeFile(temp, data)
+  await rename(temp, path)
+}
+
+async function saveDocument(saveAs = false): Promise<boolean> {
+  let path = saveAs ? null : session.path
+  if (!path) {
+    const result = await dialog.showSaveDialog(window!, { defaultPath: `${session.state().fileName}.aicad`, filters: FILE_FILTER })
+    if (result.canceled || !result.filePath) return false
+    path = result.filePath
+  }
+  const doc = session.doc
+  await writeSafely(path, JSON.stringify(doc, null, 2))
+  session.markSaved(doc, path)
+  app.addRecentDocument(path)
+  return true
+}
+
+async function confirmDiscard(): Promise<boolean> {
+  if (!session.dirty) return true
+  const { response } = await dialog.showMessageBox(window!, {
+    type: 'warning',
+    message: `Save changes to “${session.state().fileName}”?`,
+    detail: "Your changes will be lost if you don't save them.",
+    buttons: ['Save', 'Cancel', "Don't Save"],
+    defaultId: 0,
+    cancelId: 1
+  })
+  if (response === 0) return saveDocument()
+  return response === 2
+}
+
+async function openPath(path: string) {
+  const parsed = documentSchema.safeParse(JSON.parse(await readFile(path, 'utf8')))
+  if (!parsed.success) throw new Error(`${basename(path)} isn't a model this version can open.`)
+  await session.load(parsed.data, path)
+  forgetConversation()
+  app.addRecentDocument(path)
+}
+
+async function fileAction(title: string, fn: () => Promise<unknown>) {
+  const result = await whenIdle(fn)
+  if (!result.ok) dialog.showErrorBox(title, result.error)
+}
+
+const newFile = () => fileAction("Couldn't start a new model", async () => {
+  if (!(await confirmDiscard())) return
+  await session.load(emptyDocument(), null)
+  forgetConversation()
+})
+const openFile = (path?: string) => fileAction("Couldn't open that file", async () => {
+  if (!(await confirmDiscard())) return
+  if (!path) {
+    const result = await dialog.showOpenDialog(window!, { properties: ['openFile'], filters: FILE_FILTER })
+    path = result.filePaths[0]
+  }
+  if (path) await openPath(path)
+})
+const save = (as = false) => fileAction("Couldn't save", () => saveDocument(as))
+
+async function exportModel(format: ExportFormat, partIds: string[] | null) {
+  if (!session.doc.parts.length) throw new Error('There is nothing to export yet.')
+  const only = partIds?.length === 1 ? session.doc.parts.find((p) => p.id === partIds[0]) : undefined
+  const name = (only?.name ?? session.state().fileName).replace(/[/\\:*?"<>|]/g, '-')
+  const result = await dialog.showSaveDialog(window!, {
+    defaultPath: `${name}.${format}`,
+    filters: [{ name: format.toUpperCase(), extensions: [format] }]
+  })
+  if (result.canceled || !result.filePath) return
+  await writeSafely(result.filePath, await session.export(format, partIds))
+}
+
+// ---- Window and menu ----
+
+function buildMenu() {
+  const command = (label: string, accelerator: string, name: MenuCommand): MenuItemConstructorOptions => ({
+    label, accelerator, click: () => send('menu', name)
+  })
+  const exportItem = (label: string, format: ExportFormat): MenuItemConstructorOptions => ({
+    label, click: () => fileAction("Couldn't export", () => exportModel(format, null))
+  })
+  const settingsItem = command('Settings…', 'CmdOrCtrl+,', 'settings')
+  const template: MenuItemConstructorOptions[] = [
+    ...(isMac
+      ? [{
+          label: app.name,
+          submenu: [
+            { role: 'about' }, { type: 'separator' }, settingsItem, { type: 'separator' },
+            { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, { type: 'separator' }, { role: 'quit' }
+          ]
+        } as MenuItemConstructorOptions]
+      : []),
+    {
+      label: 'File',
+      submenu: [
+        { label: 'New', accelerator: 'CmdOrCtrl+N', click: () => newFile() },
+        { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: () => openFile() },
+        { type: 'separator' },
+        { label: 'Save', accelerator: 'CmdOrCtrl+S', click: () => save() },
+        { label: 'Save As…', accelerator: 'CmdOrCtrl+Shift+S', click: () => save(true) },
+        { type: 'separator' },
+        { label: 'Export', submenu: [
+          exportItem('3MF (separate parts)…', '3mf'), exportItem('STL (one solid)…', 'stl'), exportItem('STEP (for other CAD)…', 'step')
+        ] },
+        ...(isMac ? [] : [{ type: 'separator' } as const, settingsItem, { role: 'quit' } as const])
+      ]
+    },
+    {
+      label: 'Edit',
+      submenu: [
+        command('Undo', 'CmdOrCtrl+Z', 'undo'),
+        command('Redo', isMac ? 'Cmd+Shift+Z' : 'Ctrl+Y', 'redo'),
+        { type: 'separator' }, { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }
+      ]
+    },
+    {
+      label: 'View',
+      submenu: [
+        command('Zoom to Fit', 'CmdOrCtrl+0', 'fit'), { type: 'separator' }, { role: 'togglefullscreen' },
+        ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' } as const, { role: 'reload' } as const])
+      ]
+    },
+    { role: 'windowMenu' }
+  ]
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template))
+}
+
+function createWindow() {
+  const win = new BrowserWindow({
+    width: 1360, height: 860, minWidth: 960, minHeight: 600, show: false,
+    title: 'AI CAD',
+    titleBarStyle: isMac ? 'hiddenInset' : 'default',
+    webPreferences: {
+      preload: join(import.meta.dirname, '../preload/index.cjs'),
+      sandbox: true, contextIsolation: true, nodeIntegration: false
+    }
+  })
+  window = win
+  win.once('ready-to-show', () => win.show())
+  let closing = false
+  win.on('close', (event) => {
+    if (closing || !session.dirty) return
+    event.preventDefault()
+    void attempt(async () => {
+      if (!(await confirmDiscard())) return
+      closing = true
+      win.close()
+    }).then((r) => { if (!r.ok) dialog.showErrorBox("Couldn't save", r.error) })
+  })
+  win.on('closed', () => {
+    chatAbort?.abort()
+    window = null
+    app.quit()
+  })
+  // The window only ever shows our own page; real links open in the browser.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (url.startsWith('https://')) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+  win.webContents.on('will-navigate', (event) => event.preventDefault())
+
+  if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
+  else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
+}
+
+// ---- Renderer API ----
+
+function registerIpc() {
+  ipcMain.handle('getState', () => session.state())
+  ipcMain.handle('getSettings', () => settings.view())
+  ipcMain.handle('listModels', () => listModels())
+  ipcMain.handle('saveSettings', (_e, patch) => settings.save(patch))
+  ipcMain.handle('putPart', (_e, part) => whenIdle(async () => session.putParts([partSchema.parse(part)])))
+  ipcMain.handle('deletePart', (_e, id) => whenIdle(() => session.deleteParts([String(id)])))
+  ipcMain.handle('undo', () => whenIdle(() => session.undo()))
+  ipcMain.handle('redo', () => whenIdle(() => session.redo()))
+  ipcMain.handle('exportModel', (_e, format, partIds) =>
+    whenIdle(() => exportModel(
+      z.enum(['stl', '3mf', 'step']).parse(format),
+      z.array(z.string()).nullable().parse(partIds)
+    )))
+  ipcMain.handle('cancelChat', () => chatAbort?.abort())
+  ipcMain.handle('chat', async (_e, text, selectedId): Promise<Result> => {
+    const { bed, unit, provider, model } = settings.view()
+    const apiKey = provider === 'anthropic' ? settings.apiKey() : null
+    if (provider === 'anthropic' && !apiKey) {
+      return { ok: false, error: 'Add your Anthropic API key in Settings, or switch to Ollama, which is free.', openSettings: true }
+    }
+    if (session.busy) return { ok: false, error: 'Still working on the previous request.' }
+    const abort = (chatAbort = new AbortController())
+    try {
+      const prompt = z.string().min(1).max(20_000).parse(text)
+      const context = {
+        bed, unit, signal: abort.signal,
+        selectedId: typeof selectedId === 'string' ? selectedId : null,
+        emit: (event: ChatEvent) => send('chat', event)
+      }
+      if (apiKey) await agent.run(prompt, { ...context, apiKey })
+      else await localAgent.run(prompt, { ...context, model })
+      return { ok: true }
+    } catch (e) {
+      if (abort.signal.aborted) return { ok: false, error: 'Stopped. Nothing was changed.', cancelled: true }
+      return { ok: false, ...explainError(e) }
+    } finally {
+      if (chatAbort === abort) chatAbort = null
+    }
+  })
+}
+
+let pendingOpen: string | null = null
+app.on('open-file', (event, path) => {
+  event.preventDefault()
+  if (window) void openFile(path)
+  else pendingOpen = path
+})
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit()
+} else {
+  app.on('second-instance', (_e, argv) => {
+    window?.show()
+    const path = argv.find((a) => a.endsWith('.aicad'))
+    if (path) void openFile(path)
+  })
+  void app.whenReady().then(() => {
+    settings = new SettingsStore()
+    registerIpc()
+    buildMenu()
+    createWindow()
+    const path = pendingOpen ?? (app.isPackaged ? process.argv.slice(1).find((a) => a.endsWith('.aicad')) : undefined)
+    if (path) void openFile(path)
+  })
+}

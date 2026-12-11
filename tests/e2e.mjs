@@ -1,0 +1,122 @@
+// Drives the real app window. Pass a packaged executable path to test that instead of the dev build.
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { _electron } from 'playwright'
+import { BARS, startOllamaStub, startStub } from './stub-api.mjs'
+
+const packaged = process.argv[2]
+const dir = process.env.SHOTS ?? mkdtempSync(join(tmpdir(), 'aicad-'))
+const profile = mkdtempSync(join(tmpdir(), 'aicad-profile-'))
+// REAL_OLLAMA=1 uses the model on this computer instead of the stand-in.
+const real = Boolean(process.env.REAL_OLLAMA)
+const ollama = await startOllamaStub([{ ...BARS, reply: 'The top bar is crossed over the bottom one.' }])
+const stub = await startStub([{ status: 401 }])
+const app = await _electron.launch({
+  executablePath: packaged, args: [...(packaged ? [] : ['.']), `--user-data-dir=${profile}`],
+  env: { ...process.env, ANTHROPIC_BASE_URL: stub.url, ANTHROPIC_API_KEY: 'test', ...(real ? {} : { AICAD_OLLAMA_URL: ollama.url }) }
+})
+try {
+  const page = await app.firstWindow()
+  const problems = []
+  page.on('pageerror', (e) => problems.push(e.message))
+  page.on('console', (m) => m.type() === 'error' && problems.push(m.text()))
+  const shot = (name) => page.screenshot({ path: join(dir, `${name}.png`) })
+  const button = (name) => page.getByRole('button', { name, exact: true })
+  const saveTo = (path) => app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath })
+  }, path)
+
+  await page.getByText('Describe a part.').waitFor()
+  await shot('1-empty')
+
+  await page.getByRole('textbox', { name: 'Describe what' }).fill('A 1 foot by 2 foot bar on top of a 2 foot by 1 foot bar')
+  await page.keyboard.press('Enter')
+  if (real) {
+    await page.waitForFunction(async () => { const s = await window.cad.getState(); return s.doc.parts.length === 2 && !s.busy }, null, { timeout: 180000 })
+    await page.locator('.message.ai').waitFor()
+    await shot('real-ollama')
+    console.log('Real Ollama built:', JSON.stringify((await page.evaluate(() => window.cad.getState())).built.map((b) => b.bounds)))
+    await app.evaluate(({ app }) => app.exit(0)).catch(() => {})
+    process.exit(0)
+  }
+  await page.getByText('crossed over the bottom one').waitFor({ timeout: 20000 })
+  await page.getByText('1 in thick').waitFor()
+  await page.getByText('Bottom bar is 609.6').waitFor()
+  await shot('2-bars')
+
+  // Click the model itself to select a part.
+  const box = await page.locator('canvas').boundingBox()
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2)
+  await page.getByRole('heading', { name: 'Top bar' }).waitFor()
+
+  // Edit a dimension by hand with mixed units; the top bar must follow.
+  await button('Bottom bar !').click()
+  const height = page.getByLabel('Height (Z)')
+  await height.fill('2 in')
+  await height.press('Enter')
+  await page.locator('.measure', { hasText: '609.6 × 304.8 × 50.8 mm' }).waitFor()
+  let state = await page.evaluate(() => window.cad.getState())
+  assert.equal(state.built[1].bounds.min[2], 50.8)
+  await shot('3-edited')
+
+  await height.fill('banana')
+  await height.press('Enter')
+  assert.equal(await height.getAttribute('aria-invalid'), 'true')
+  await height.press('Escape')
+
+  await button('Undo').click()
+  await page.locator('.measure', { hasText: '609.6 × 304.8 × 25.4 mm' }).waitFor()
+
+  for (const [format, min] of [['stl', 500], ['3mf', 500], ['step', 5000]]) {
+    const path = join(dir, `bars.${format}`)
+    await saveTo(path)
+    const r = await page.evaluate((f) => window.cad.exportModel(f, null), format)
+    assert.deepEqual(r, { ok: true })
+    assert.ok(statSync(path).size > min, format)
+  }
+
+  // Save, start over, and reopen through the real menu.
+  const file = join(dir, 'bars.aicad')
+  await saveTo(file)
+  const menu = (label) => app.evaluate(({ Menu }, l) => Menu.getApplicationMenu().items.find((i) => i.label === 'File').submenu.items.find((i) => i.label === l).click(), label)
+  await menu('Save')
+  await page.waitForFunction(async () => !(await window.cad.getState()).dirty)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).parts.length, 2)
+  await menu('New')
+  await page.getByText('Nothing here yet.').waitFor()
+  await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }) }, file)
+  await menu('Open…')
+  await button('Top bar !').waitFor()
+
+  await menu('New')
+  await page.getByText('Nothing here yet.').waitFor()
+  await button('Box').click()
+  await button('Cylinder').click()
+  await page.getByRole('heading', { name: 'Cylinder 1' }).waitFor()
+  await shot('4-starters')
+  await button('Settings').click()
+  await page.getByText('qwen3.5:9b is recommended').waitFor()
+  await shot('5-settings')
+  await page.locator('dialog select').first().selectOption('anthropic')
+  await button('Save').click()
+  await page.getByRole('textbox', { name: 'Describe what' }).fill('Make this taller')
+  await button('Build').click()
+  await button('Open Settings').click()
+  await page.getByLabel('Anthropic API key').waitFor()
+  await page.getByLabel('Show dimensions in').selectOption('in')
+  await button('Save').click()
+  await page.locator('.measure', { hasText: '1.1811 × 1.1811 × 1.1811 in' }).waitFor()
+
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.waitForTimeout(300)
+  await shot('6-dark')
+  // The 401 is ours; anything else in the console is a bug.
+  assert.deepEqual(problems, [])
+  console.log(`End-to-end test passed. Screenshots in ${dir}`)
+} finally {
+  await app.evaluate(({ app }) => app.exit(0)).catch(() => {})
+  stub.close()
+  ollama.close()
+}

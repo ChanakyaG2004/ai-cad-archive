@@ -1,0 +1,27 @@
+import { contextBridge, ipcRenderer } from 'electron'
+import type { Api } from '../shared/types'
+
+const call = (channel: string) => (...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
+const on = (channel: string) => (fn: (payload: any) => void) => {
+  const listener = (_e: unknown, payload: unknown) => fn(payload)
+  ipcRenderer.on(channel, listener)
+  return () => void ipcRenderer.off(channel, listener)
+}
+
+const api: Api = {
+  getState: call('getState'),
+  getSettings: call('getSettings'),
+  listModels: call('listModels'),
+  saveSettings: call('saveSettings'),
+  chat: call('chat'),
+  cancelChat: call('cancelChat'),
+  putPart: call('putPart'),
+  deletePart: call('deletePart'),
+  undo: call('undo'),
+  redo: call('redo'),
+  exportModel: call('exportModel'),
+  onState: on('state'),
+  onChat: on('chat'),
+  onMenu: on('menu')
+}
+contextBridge.exposeInMainWorld('cad', api)
