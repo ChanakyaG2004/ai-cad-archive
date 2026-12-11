@@ -116,6 +116,8 @@ dialog form { display: grid; gap: 16px; }
 dialog label, dialog fieldset { display: grid; gap: 5px; font-weight: 600; }
 dialog legend { padding: 0; margin-bottom: 5px; }
 dialog input, dialog select { width: 100%; font-weight: 400; border: 1px solid var(--line); border-radius: 6px; background: var(--field); padding: 6px 9px; }
+dialog .check { display: flex; align-items: center; gap: 8px; }
+dialog .check input { width: auto; accent-color: var(--accent); }
 dialog small { font-size: 12px; font-weight: 400; color: var(--quiet); }
 dialog code { user-select: text; }
 dialog .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }

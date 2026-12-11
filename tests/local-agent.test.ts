@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { build, exportModel } from '../src/main/kernel/build'
-import { droppedUnit, listModels, LocalAgent } from '../src/main/local-agent'
+import { droppedUnit, listModels, LocalAgent, restoreExact } from '../src/main/local-agent'
 import { Session } from '../src/main/session'
 import type { ChatEvent } from '../src/shared/types'
 // @ts-expect-error plain JS helper shared with the end-to-end test
@@ -63,6 +63,27 @@ it('notices when a unit was dropped', () => {
   expect(droppedUnit('a 3/4 inch cube', box(19.05), [])).toBeUndefined()
   expect(droppedUnit('a 2 mm wall', box(2), [])).toBeUndefined()
   expect(droppedUnit('add a 3 inch post', box(3), box(3))).toBeUndefined()
+})
+
+it('restores exact sizes the model rounded', () => {
+  const box = (x: number) => ({ base: { kind: 'box', x }, rotate: [0, 0, 305] })
+  expect(restoreExact('a 1 foot by 2 foot bar', box(609), [])).toEqual(box(609.6))
+  expect(restoreExact('a 1 foot by 2 foot bar', box(-305), [])).toEqual(box(-304.8))
+  expect(restoreExact('a 2 ft bar with a 609 mm slot', box(609), [])).toEqual(box(609))
+  expect(restoreExact('a 2 ft bar', box(600), [])).toEqual(box(600))
+  expect(restoreExact('add a 2 ft bar', box(609), box(609))).toEqual(box(609))
+})
+
+it('prepares exactly what the next request starts with, once', async () => {
+  stub.replies.push({ reply: 'ok' })
+  void agent.prepare('qwen3.5:9b')
+  void agent.prepare('qwen3.5:9b')
+  await ask('hello') // waits for the preparation instead of racing it
+  expect(stub.requests).toHaveLength(3)
+  const [first, second, real] = stub.requests
+  expect(real.messages[0]).toEqual(first.messages[0])
+  expect(real.messages[1].content.startsWith(second.messages[1].content)).toBe(true)
+  for (const r of [first, second]) expect(r.options).toEqual({ num_ctx: real.options.num_ctx, num_predict: 1 })
 })
 
 it('remembers what was said, not old JSON', async () => {

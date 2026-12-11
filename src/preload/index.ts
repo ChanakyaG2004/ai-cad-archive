@@ -15,6 +15,7 @@ const api: Api = {
   saveSettings: call('saveSettings'),
   chat: call('chat'),
   cancelChat: call('cancelChat'),
+  prepareAi: call('prepareAi'),
   putPart: call('putPart'),
   deletePart: call('deletePart'),
   voiceAccess: call('voiceAccess'),

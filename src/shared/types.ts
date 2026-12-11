@@ -26,6 +26,8 @@ export const RECOMMENDED_MODEL = 'qwen3.5:9b'
 export interface Settings {
   unit: Unit
   bed: Vec3
+  /** Build straight after speaking, without waiting for Enter. */
+  autoBuild: boolean
   provider: Provider
   /** The Ollama model to use. */
   model: string
@@ -61,9 +63,11 @@ export interface Api {
   getSettings(): Promise<Settings>
   /** Models installed in Ollama, or null if it isn't running. */
   listModels(): Promise<string[] | null>
-  saveSettings(patch: { unit?: Unit; bed?: Vec3; provider?: Provider; model?: string; apiKey?: string }): Promise<Settings>
+  saveSettings(patch: { autoBuild?: boolean; unit?: Unit; bed?: Vec3; provider?: Provider; model?: string; apiKey?: string }): Promise<Settings>
   chat(text: string, selectedId: string | null): Promise<Result>
   cancelChat(): Promise<void>
+  /** The user is about to ask for something, so get the AI ready. */
+  prepareAi(): Promise<void>
   putPart(part: Part): Promise<Result>
   deletePart(id: string): Promise<Result>
   /** Checks for the speech model, then asks for the microphone if that hasn't been decided. */

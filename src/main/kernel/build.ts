@@ -192,6 +192,15 @@ function drill(solid: Shape3D, f: Extract<Feature, { type: 'hole' }>): Shape3D {
   if (f.counterbore && f.counterbore.d <= f.d) throw new BuildError('the counterbore must be wider than the hole')
   if (f.countersink && f.countersink.d <= f.d) throw new BuildError('the countersink must be wider than the hole')
 
+  const across = [0, 1, 2].filter((k) => k !== axis)
+  const grid = f.repeat?.kind === 'grid' ? f.repeat : null
+  const spread = grid ? [((grid.nx - 1) / 2) * Math.abs(grid.dx), ((grid.ny - 1) / 2) * Math.abs(grid.dy)] : [0, 0]
+  const breaksOut = across.some((k, i) => Math.abs(surface[k] - mid[k]) + spread[i] + f.d / 2 > (b.max[k] - b.min[k]) / 2 + 1e-6)
+  if (breaksOut) {
+    const room = across.map((k) => clean((b.max[k] - b.min[k]) / 2 - f.d / 2))
+    throw new BuildError(`the hole breaks out of the edge; its centre must stay within ${room[0]} mm (u) and ${room[1]} mm (v) of the middle of the face. For an open notch use a cut`)
+  }
+
   const depth = f.depth === 'through' ? extent + over : f.depth
   solid = subtract(solid, copies(cylinder(f.d, depth), f.repeat, u, v), 'hole')
   if (f.counterbore) {

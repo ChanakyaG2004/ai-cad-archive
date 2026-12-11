@@ -44,6 +44,8 @@ function App({ initial, initialSettings }: { initial: AppState; initialSettings:
   const [progress, setProgress] = useState<number | null>(null)
   const voice = useVoice({
     onText: (text) => {
+      // Adding to words already in the box means they're still composing.
+      if (settings.autoBuild && !draft.trim() && !sending && !state.busy) return void submit(text)
       setDraft((d) => (d.trim() ? `${d.trimEnd()} ${text}` : text))
       composer.current?.focus()
     },
@@ -226,7 +228,10 @@ function App({ initial, initialSettings }: { initial: AppState; initialSettings:
           <textarea
             ref={composer} value={draft} rows={3} autoFocus aria-label="Describe what to build or change"
             placeholder={selected ? 'Make it 5 mm taller' : state.doc.parts.length ? 'What should change?' : 'What do you want to make?'}
-            onChange={(e) => setDraft(e.target.value)}
+            onChange={(e) => {
+              if (!draft) void window.cad.prepareAi()
+              setDraft(e.target.value)
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); void submit() }
             }}

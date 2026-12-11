@@ -1,7 +1,7 @@
 {
   "name": "ai-cad",
   "productName": "AI CAD",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Describe a part in plain English and get a precise, printable 3D model.",
   "main": "out/main/index.js",

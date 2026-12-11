@@ -131,7 +131,9 @@ describe('bad requests fail with an explanation instead of bad geometry', () => 
   it.each([
     ['oversized fillet', [{ type: 'fillet', radius: 8, edges: 'all' }], /radius is probably too large/],
     ['oversized chamfer', [{ type: 'chamfer', size: 30, edges: 'top' }], /chamfer\) failed/],
-    ['hole that misses', [{ type: 'hole', face: 'top', u: 100, d: 3 }], /misses the material/],
+    ['hole that misses', [{ type: 'hole', face: 'top', u: 100, d: 3 }], /breaks out of the edge/],
+    ['hole half off the edge', [{ type: 'hole', face: 'top', u: 5, d: 3 }], /within 3.5 mm \(u\)/],
+    ['cut that misses', [{ type: 'cut', shape: { kind: 'cylinder', d: 3, h: 20 }, at: [100, 0, 0] }], /misses the material/],
     ['cut that eats everything', [{ type: 'cut', shape: { kind: 'box', x: 50, y: 50, z: 50 }, at: [0, 0, -5] }], /no solid material/],
     ['walls too thick', [{ type: 'shell', thickness: 9, open: 'top' }], /shell\) failed/],
     ['add with no effect', [{ type: 'add', shape: { kind: 'box', x: 2, y: 2, z: 2 }, at: [0, 0, 3] }], /adds nothing/]

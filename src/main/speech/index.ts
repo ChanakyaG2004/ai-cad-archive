@@ -13,6 +13,14 @@ export class Speech {
 
   constructor(private modelPath: string) {}
 
+  /** Load the model while the user is still speaking. */
+  warm() {
+    if (this.child) return
+    this.child = this.start()
+    this.child.postMessage({ id: 0, modelPath: this.modelPath })
+    this.idle = setTimeout(() => this.stop(), IDLE_MS)
+  }
+
   /** audio: 16 kHz mono, 16-bit. */
   transcribe(audio: ArrayBuffer): Promise<string> {
     clearTimeout(this.idle)

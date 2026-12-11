@@ -7,6 +7,8 @@ import { AgentError, assumptionsSchema, jsonSchema, measure, partsSchema, type A
 const ollamaUrl = () => process.env.AICAD_OLLAMA_URL ?? 'http://127.0.0.1:11434'
 const MAX_ATTEMPTS = 3
 const CONTEXT_TOKENS = 16_384
+const KEEP_LOADED_SECONDS = 30 * 60
+const MODEL_HEADING = 'MODEL (lengths in mm)\n'
 
 /**
  * Small models do far better filling in one form than running a tool loop, so a
@@ -16,7 +18,7 @@ const CONTEXT_TOKENS = 16_384
 const replySchema = z.object({
   plan: z.string(),
   parts: partsSchema,
-  delete: z.array(z.string()),
+  delete: z.array(z.string()).default(() => []),
   assumptions: assumptionsSchema,
   reply: z.string()
 })
@@ -26,6 +28,25 @@ function bareLengths(node: unknown): number[] {
   if (typeof node === 'number') return [node]
   if (!node || typeof node !== 'object') return []
   return Object.entries(node).flatMap(([k, v]) => (NOT_LENGTHS.includes(k) ? [] : bareLengths(v)))
+}
+
+const IMPERIAL = /(\d+[\s-]+\d+\/\d+|\d+\/\d+|\d*\.?\d+)[\s-]*(inches|inch|in\b|feet|foot|ft\b|["'″′”’])/gi
+
+/** The model converts "2 ft" to 609 by itself. Put back the exact value, unless the user really said 609. */
+export function restoreExact<T>(text: string, node: T, current: unknown): T {
+  const exact = [...text.matchAll(IMPERIAL)].map((m) => parseLength(`${m[1].replace(/\s+/g, ' ')} ${m[2]}`)).filter((n) => n !== null)
+  const keep = new Set([...bareLengths(current), ...[...text.matchAll(/\d*\.?\d+/g)].map((m) => Number(m[0]))])
+  const fix = (value: unknown, key = ''): unknown => {
+    if (typeof value === 'number') {
+      if (NOT_LENGTHS.includes(key) || keep.has(value)) return value
+      const match = exact.find((e) => e >= 5 && Math.abs(e - Math.abs(value)) <= Math.min(0.65, e * 0.02))
+      return match === undefined ? value : Math.sign(value) * match
+    }
+    if (Array.isArray(value)) return value.map((v) => fix(v, key))
+    if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fix(v, k)]))
+    return value
+  }
+  return fix(node) as T
 }
 
 /**
@@ -63,6 +84,7 @@ const FORMAT = {
 
 const SYSTEM = `You turn requests into parts for a 3D-printing CAD app. Answer with one JSON object:
 {"plan": short working-out of the shapes and sizes, "parts": [parts to create or replace], "delete": [ids to remove], "assumptions": [values you chose yourself], "reply": one short sentence to the user}
+Write the JSON on one line, with no line breaks or spaces between items.
 
 PART: {"id": "short_name", "name": "Short name", "base": SHAPE, "features": [FEATURE...], "rotate": [x,y,z degrees], "placement": PLACEMENT}
 
@@ -127,7 +149,42 @@ export class LocalAgent {
   /** Only the words: the current model is resent each time, so old JSON would just fill the context. */
   private recent: { user: string; reply: string }[] = []
 
+  private prepared: { model: string; at: number } | null = null
+  private preparing: { model: string; done: Promise<void> } | null = null
+
   constructor(private session: Session) {}
+
+  /**
+   * Have Ollama load the model and read the instructions now, which takes about 20 seconds
+   * from cold, so a request only has to read what's new. Safe to call often.
+   */
+  prepare(model: string): Promise<void> {
+    if (this.session.busy) return Promise.resolve()
+    if (this.preparing?.model === model) return this.preparing.done
+    if (this.prepared?.model === model && Date.now() - this.prepared.at < 60_000) return Promise.resolve()
+    const done = this.readInstructions(model).then(
+      () => { this.prepared = { model, at: Date.now() } },
+      () => {} // Only a head start. If Ollama has a problem, the real request will explain it.
+    ).finally(() => { this.preparing = null })
+    this.preparing = { model, done }
+    return done
+  }
+
+  private async readInstructions(model: string) {
+    const system: ChatMessage = { role: 'system', content: SYSTEM }
+    // Both steps matter. Ollama can only resume from points where an earlier request ended or
+    // branched off, and the second one creates that point right after the instructions.
+    for (const messages of [[system], [system, { role: 'user', content: MODEL_HEADING }]]) {
+      const response = await request('/api/chat', {
+        method: 'POST',
+        body: JSON.stringify({
+          model, messages, stream: false, think: false, keep_alive: KEEP_LOADED_SECONDS,
+          options: { num_ctx: CONTEXT_TOKENS, num_predict: 1 }
+        })
+      })
+      await response.arrayBuffer()
+    }
+  }
 
   reset() {
     this.recent = []
@@ -147,12 +204,20 @@ export class LocalAgent {
       {
         role: 'user',
         content:
-          (earlier ? `EARLIER\n${earlier}\n\n` : '') +
-          `MODEL (lengths in mm)\n${JSON.stringify(this.session.doc.parts)}\n` +
+          `${MODEL_HEADING}${JSON.stringify(this.session.doc.parts)}\n` +
           (measured.length ? `MEASURED\n${JSON.stringify(measured)}\n` : '') +
+          (earlier ? `EARLIER\n${earlier}\n` : '') +
           `SELECTED: ${selected?.id ?? 'none'}\n\nUser: ${text}`
       }
     ]
+
+    if (this.preparing?.model === ctx.model) {
+      // It's reading the same instructions this request needs, so let it finish.
+      ctx.emit({ type: 'status', text: 'Getting the AI ready' })
+      await Promise.race([this.preparing.done, new Promise((r) => ctx.signal.addEventListener('abort', r, { once: true }))])
+      ctx.signal.throwIfAborted()
+    }
+    this.prepared = null
 
     for (let i = 0; i < MAX_ATTEMPTS; i++) {
       ctx.emit({ type: 'status', text: i === 0 ? 'Thinking' : 'That didn’t build, trying again' })
@@ -180,6 +245,8 @@ export class LocalAgent {
     } catch {
       return 'The JSON was incomplete.'
     }
+    const raw = json as { parts?: unknown }
+    if (raw && typeof raw === 'object') raw.parts = restoreExact(text, raw.parts, this.session.doc.parts)
     const parsed = replySchema.safeParse(json)
     if (!parsed.success) return z.prettifyError(parsed.error)
     const { parts, assumptions, reply } = parsed.data
@@ -215,7 +282,7 @@ export class LocalAgent {
       method: 'POST',
       signal: ctx.signal,
       body: JSON.stringify({
-        model: ctx.model, messages, format: FORMAT, stream: true, think, keep_alive: '15m',
+        model: ctx.model, messages, format: FORMAT, stream: true, think, keep_alive: KEEP_LOADED_SECONDS,
         // A little randomness on retries stops it repeating the same mistake.
         options: { temperature: attempt ? 0.4 : 0, num_ctx: CONTEXT_TOKENS, num_predict: 4096 }
       })

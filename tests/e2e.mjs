@@ -116,6 +116,7 @@ try {
   await button('Open Settings').click()
   await page.getByLabel('Anthropic API key').waitFor()
   await page.getByLabel('Show dimensions in').selectOption('in')
+  await page.getByLabel('Build as soon as I stop talking').uncheck()
   await button('Save').click()
   await page.locator('dialog').waitFor({ state: 'detached' })
   await page.locator('.measure', { hasText: '1.1811 × 1.1811 × 1.1811 in' }).waitFor()

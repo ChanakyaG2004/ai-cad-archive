@@ -28,6 +28,7 @@ const session = new Session(
   new WorkerKernel(() => createKernelWorker({})),
   () => {
     send('state', session.state())
+    prepareSoon()
     window?.setDocumentEdited(session.dirty)
     window?.setTitle(`${session.state().fileName}${session.dirty && !isMac ? ' *' : ''} - AI CAD`)
   },
@@ -35,6 +36,17 @@ const session = new Session(
 )
 const agent = new Agent(session)
 const localAgent = new LocalAgent(session)
+
+function prepareAi() {
+  const { provider, model } = settings.view()
+  if (provider === 'ollama') void localAgent.prepare(model)
+}
+let prepareTimer: NodeJS.Timeout | undefined
+/** After the model changes. Waits for a pause so a run of edits only costs one. */
+function prepareSoon() {
+  clearTimeout(prepareTimer)
+  prepareTimer = setTimeout(prepareAi, 600)
+}
 const voicePath = join(app.getPath('userData'), 'models', VOICE_MODEL.file)
 const speech = new Speech(voicePath)
 let voiceDownload: Promise<void> | null = null
@@ -213,6 +225,7 @@ function createWindow() {
     }).then((r) => { if (!r.ok) dialog.showErrorBox("Couldn't save", r.error) })
   })
   win.on('closed', () => {
+    clearTimeout(prepareTimer)
     chatAbort?.abort()
     speech.stop()
     window = null
@@ -242,7 +255,12 @@ function registerIpc() {
   ipcMain.handle('getState', () => session.state())
   ipcMain.handle('getSettings', () => settings.view())
   ipcMain.handle('listModels', () => listModels())
-  ipcMain.handle('saveSettings', (_e, patch) => settings.save(patch))
+  ipcMain.handle('saveSettings', (_e, patch) => {
+    const saved = settings.save(patch)
+    prepareSoon()
+    return saved
+  })
+  ipcMain.handle('prepareAi', () => prepareAi())
   ipcMain.handle('putPart', (_e, part) => whenIdle(async () => session.putParts([partSchema.parse(part)])))
   ipcMain.handle('deletePart', (_e, id) => whenIdle(() => session.deleteParts([String(id)])))
   ipcMain.handle('undo', () => whenIdle(() => session.undo()))
@@ -254,6 +272,9 @@ function registerIpc() {
     )))
   ipcMain.handle('voiceAccess', async (): Promise<VoiceAccess> => {
     if (!(await hasModel(voicePath))) return 'needs-model'
+    // Both get ready while the user is still talking.
+    prepareAi()
+    speech.warm()
     if (isMac) return (await systemPreferences.askForMediaAccess('microphone')) ? 'ready' : 'denied'
     return systemPreferences.getMediaAccessStatus('microphone') === 'denied' ? 'denied' : 'ready'
   })
@@ -317,6 +338,7 @@ if (!app.requestSingleInstanceLock()) {
     registerIpc()
     buildMenu()
     createWindow()
+    prepareAi()
     const path = pendingOpen ?? (app.isPackaged ? process.argv.slice(1).find((a) => a.endsWith('.aicad')) : undefined)
     if (path) void openFile(path)
   })

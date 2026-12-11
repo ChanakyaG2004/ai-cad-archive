@@ -49,7 +49,9 @@ export async function startOllamaStub(replies) {
     for await (const chunk of req) body += chunk
     if (req.url === '/api/tags') return res.end(JSON.stringify({ models: [{ name: 'qwen3.5:9b', capabilities: ['completion'] }] }))
     if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['completion', 'thinking'] }))
-    requests.push(JSON.parse(body))
+    const parsed = JSON.parse(body)
+    requests.push(parsed)
+    if (parsed.options.num_predict === 1) return res.end('{}')
     const reply = replies.shift()
     if (reply?.status) return res.writeHead(reply.status).end(JSON.stringify({ error: 'stub error' }))
     const text = JSON.stringify({ plan: '', parts: [], delete: [], assumptions: [], reply: '', ...reply })
