@@ -138,10 +138,11 @@ export class Session {
   undo() { return this.step('undoStack', 'redoStack') }
   redo() { return this.step('redoStack', 'undoStack') }
 
-  load(doc: CadDocument, path: string | null) {
+  /** unsaved: the document is recovered work that was never saved, so it starts out with unsaved changes. */
+  load(doc: CadDocument, path: string | null, unsaved = false) {
     return this.exclusive(async () => {
       await this.show(doc)
-      this.saved = doc
+      this.saved = unsaved ? emptyDocument() : doc
       this.path = path
       this.undoStack = []
       this.redoStack = []

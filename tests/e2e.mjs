@@ -206,6 +206,11 @@ try {
     await page.getByText('Keep holding while you talk').waitFor()
   }
 
+  // Unsaved work is copied aside, so a crash can't lose it.
+  assert.ok((await page.evaluate(() => window.cad.getState())).dirty)
+  await page.waitForTimeout(1500)
+  assert.ok(existsSync(join(profile, 'recovery.json')), 'autosave')
+
   await page.emulateMedia({ colorScheme: 'dark' })
   await page.waitForTimeout(300)
   await shot('6-dark')

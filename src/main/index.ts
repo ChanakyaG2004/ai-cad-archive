@@ -1,15 +1,17 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell, systemPreferences, type MenuItemConstructorOptions } from 'electron'
-import { readFile, rename, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { z } from 'zod'
 import { documentSchema, emptyDocument, partSchema } from '../shared/schema'
 import type { AiStatus, ChatEvent, ExportFormat, MenuCommand, Result, Transcript, VoiceAccess } from '../shared/types'
 import { Agent, explainError } from './agent'
 import { WorkerKernel } from './kernel/client'
+import { writeSafely } from './files'
 import { LocalAgent } from './local-agent'
 import { log, logPath } from './log'
 import { listModels, pullModel, sameModel } from './ollama'
 import createKernelWorker from './kernel/worker?nodeWorker'
+import { Recovery } from './recovery'
 import { Session } from './session'
 import { SettingsStore } from './settings'
 import { Speech } from './speech'
@@ -37,6 +39,7 @@ const session = new Session(
     prepareSoon()
     window?.setDocumentEdited(session.dirty)
     window?.setTitle(`${session.state().fileName}${session.dirty && !isMac ? ' *' : ''} - AI CAD`)
+    autosaveSoon()
   },
   (path) => basename(path, extname(path))
 )
@@ -80,11 +83,42 @@ const whenIdle = (fn: () => Promise<unknown>) =>
 
 // ---- Files ----
 
-/** Write beside the target, then swap, so a crash never leaves a half-written file. */
-async function writeSafely(path: string, data: string | Uint8Array) {
-  const temp = `${path}.tmp-${process.pid}`
-  await writeFile(temp, data)
-  await rename(temp, path)
+// ---- Autosave ----
+
+const recovery = new Recovery(join(app.getPath('userData'), 'recovery.json'), (e) => log('warn', 'Autosave problem', e))
+let autosaveTimer: NodeJS.Timeout | undefined
+/** Unsaved work is copied aside shortly after each change, so a crash or force-quit can't lose it. */
+function autosaveSoon() {
+  clearTimeout(autosaveTimer)
+  autosaveTimer = setTimeout(() => {
+    // Halfway through a request the model may be half-built; its end calls this again.
+    if (!session.busy) void recovery.update(session.doc, session.path, session.dirty)
+  }, 1000)
+}
+
+async function offerRecovery() {
+  const found = await recovery.read()
+  if (!found || !window) return
+  const win = window
+  if (!win.isVisible()) await new Promise<void>((resolve) => win.once('ready-to-show', () => resolve()))
+  const name = found.path ? basename(found.path, extname(found.path)) : 'Untitled'
+  const when = new Date(found.savedAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+  const { response } = await dialog.showMessageBox(win, {
+    type: 'question',
+    message: 'Restore your unsaved changes?',
+    detail: `AI CAD closed before “${name}” was saved. Its changes up to ${when} were kept.`,
+    buttons: ['Restore', "Don't Restore"],
+    defaultId: 0,
+    cancelId: 1
+  })
+  if (response !== 0) return recovery.discard()
+  try {
+    await session.load(found.doc, found.path, true)
+    log('info', 'Restored unsaved work')
+  } catch (e) {
+    log('error', 'Restoring unsaved work failed', e)
+    dialog.showErrorBox("Couldn't restore the changes", e instanceof Error ? e.message : String(e))
+  }
 }
 
 async function saveDocument(saveAs = false): Promise<boolean> {
@@ -262,6 +296,9 @@ function createWindow() {
   })
   win.on('closed', () => {
     clearTimeout(prepareTimer)
+    // Every way to get here has already saved, or asked about unsaved changes.
+    clearTimeout(autosaveTimer)
+    recovery.close()
     chatAbort?.abort()
     speech.stop()
     window = null
@@ -415,6 +452,7 @@ if (!app.requestSingleInstanceLock()) {
     createWindow()
     prepareAi()
     const path = pendingOpen ?? (app.isPackaged ? process.argv.slice(1).find((a) => a.endsWith('.aicad')) : undefined)
-    if (path) void openFile(path)
+    // Lost work comes first; opening a file afterwards still asks before replacing it.
+    void offerRecovery().finally(() => { if (path) void openFile(path) })
   })
 }
