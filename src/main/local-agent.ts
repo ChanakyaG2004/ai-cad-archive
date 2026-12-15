@@ -475,6 +475,7 @@ export class LocalAgent {
     }
     const before = this.session.doc
     const alreadyFloating = new Set(floatingParts(this.session.built).map((b) => b.id))
+    const alreadySunk = new Set(this.session.built.filter((b) => b.bounds.min[2] < -0.01).map((b) => b.id))
     try {
       if (parts.length) {
         ctx.emit({ type: 'status', text: 'Building' })
@@ -491,6 +492,12 @@ export class LocalAgent {
             if (!assumptions.includes(fixed.note)) assumptions.push(fixed.note)
           }
         }
+      }
+      // Nothing can be printed below the bed. Parts there are placed upside down or against the wrong side.
+      const sunk = this.session.built.find((b) => b.bounds.min[2] < -0.01 && parts.some((p) => p.id === b.id) && !alreadySunk.has(b.id))
+      if (sunk) {
+        await this.session.restore(before)
+        return `"${sunk.id}" goes ${clean(-sunk.bounds.min[2])} mm below the print bed (z = 0), where nothing can be printed. The lowest part must sit at z = 0, with the parts above it placed "against" it, side "top".`
       }
       const newlyFloating = () => floatingParts(this.session.built).filter((b) => parts.some((p) => p.id === b.id) && !alreadyFloating.has(b.id))
       if (newlyFloating().length && !/\b(float\w*|above|gap|apart|raise\w*|lift\w*|up)\b/i.test(text)) {

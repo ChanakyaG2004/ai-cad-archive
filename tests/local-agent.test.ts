@@ -233,3 +233,13 @@ it('gives up on a request that takes too long, and on time a new attempt would n
   expect(stub.requests.length - before).toBe(1)
   expect(session.doc.parts).toHaveLength(0)
 })
+
+it('sends back a part that ends up below the print bed', async () => {
+  // What qwen3.5 sent once for the stacked bars: the lower bar hung under the upper one, through the bed.
+  const top = { id: 'top', name: 'Top bar', base: { kind: 'box', x: '1 ft', y: '2 ft', z: 20 } }
+  const bottom = { id: 'bottom', name: 'Bottom bar', base: { kind: 'box', x: '2 ft', y: '1 ft', z: 20 }, placement: { mode: 'against', target: 'top', side: 'bottom' } }
+  stub.replies.push({ parts: [top, bottom] }, { parts: [{ ...bottom, placement: { mode: 'at', position: [0, 0, 0] } }, { ...top, placement: { mode: 'against', target: 'bottom', side: 'top' } }], reply: 'Stacked.' })
+  await ask('a 1 foot by 2 foot bar on top of a 2 foot by 1 foot bar')
+  expect(stub.requests[1].messages.at(-1).content).toMatch(/"bottom" goes 20 mm below the print bed/)
+  expect(Math.min(...session.built.map((b) => b.bounds.min[2]))).toBe(0)
+})
