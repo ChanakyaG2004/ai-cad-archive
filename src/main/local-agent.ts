@@ -13,6 +13,19 @@ import { partLabels, unclearPart } from '../shared/which'
 import { AgentError, assumptionsSchema, jsonSchema, measure, partsSchema, type AgentContext } from './tools'
 
 const MAX_ATTEMPTS = 3
+
+/**
+ * How long a request may take once the model is ready. A request the model can't work out used to
+ * run three full-length attempts, the last one thinking, for up to six minutes.
+ */
+export interface TimeLimits {
+  /** For the whole request; an attempt still going at the end is stopped. */
+  totalMs: number
+  /** A new attempt only starts with at least this much left, since it would rarely finish in less. */
+  attemptMs: number
+}
+const TIME_LIMITS: TimeLimits = { totalMs: 90_000, attemptMs: 30_000 }
+const tooLong = () => new AgentError("That was taking too long to work out, so I stopped and nothing was changed. Try describing it in smaller steps, or with more exact sizes.")
 const MODEL_HEADING = 'MODEL (lengths in mm)\n'
 
 /**
@@ -278,7 +291,7 @@ export class LocalAgent {
 
   private designer: Designer
 
-  constructor(private session: Session) {
+  constructor(private session: Session, private limits: TimeLimits = TIME_LIMITS) {
     this.designer = new Designer(session)
   }
 
@@ -393,11 +406,22 @@ export class LocalAgent {
     ]
 
     await this.waitUntilReady(ctx)
+    const started = Date.now()
+    const timeUp = AbortSignal.timeout(this.limits.totalMs)
+    // Stopping, or running out of time, ends the AI's answer; building what it sent is never cut short.
+    const timed = { ...ctx, signal: AbortSignal.any([ctx.signal, timeUp]) }
 
     for (let i = 0; i < MAX_ATTEMPTS; i++) {
+      if (i && this.limits.totalMs - (Date.now() - started) < this.limits.attemptMs) throw tooLong()
       ctx.emit({ type: 'status', text: i === 0 ? 'Thinking' : 'That didn’t build, trying again' })
-      // Reasoning first is several times slower but more careful, so save it for when quick answers fail.
-      const content = await chat(messages, mayAsk ? FORMAT : FORMAT_NO_QUESTIONS, ctx, { temperature: i ? 0.4 : 0, think: i === MAX_ATTEMPTS - 1, stopWhen: repeatsAPart })
+      let content: string
+      try {
+        // Reasoning first is several times slower but more careful, so save it for when quick answers fail.
+        content = await chat(messages, mayAsk ? FORMAT : FORMAT_NO_QUESTIONS, timed, { temperature: i ? 0.4 : 0, think: i === MAX_ATTEMPTS - 1, stopWhen: repeatsAPart })
+      } catch (e) {
+        if (timeUp.aborted && !ctx.signal.aborted) throw tooLong()
+        throw e
+      }
       const problem = await this.apply(content, text, mayAsk, ctx)
       if (typeof problem !== 'string') {
         if (problem.question) {

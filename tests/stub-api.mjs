@@ -65,6 +65,8 @@ export async function startOllamaStub(replies) {
     requests.push(parsed)
     if (parsed.options.num_predict === 1) return res.end('{}')
     const reply = replies.shift()
+    // delay: milliseconds before answering, to stand in for a slow model.
+    if (reply?.delay) await new Promise((r) => setTimeout(r, reply.delay))
     if (reply?.status) return res.writeHead(reply.status).end(JSON.stringify({ error: 'stub error' }))
     // rawText is sent as written, to stand in for a reply that was cut off.
     const text = reply?.rawText ?? JSON.stringify(reply?.raw ?? { plan: '', parts: [], delete: [], assumptions: [], reply: '', ...reply })

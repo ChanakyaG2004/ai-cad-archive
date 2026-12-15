@@ -214,3 +214,22 @@ it('leaves a hole that is too big for its face to the model', () => {
   expect(insetHole([plate], 'P: feature 1 (hole) failed: the hole breaks out of the edge; its centre must stay within 0.5 mm (u) and 0.5 mm (v) of the middle')).toBeNull()
   expect(insetHole([plate], 'P: feature 1 (fillet) failed: whatever')).toBeNull()
 })
+
+it('gives up on a request that takes too long, and on time a new attempt would not have', async () => {
+  const slow = new LocalAgent(session, { totalMs: 400, attemptMs: 250 })
+  const run = (text: string) => slow.run(text, {
+    model: 'qwen3.5:9b', bed: [256, 256, 256], unit: 'mm', selectedId: null, askQuestions: false, signal: new AbortController().signal, emit: () => {}
+  })
+  // Still writing when time runs out.
+  stub.replies.push({ delay: 2000, parts: [cube()] })
+  const t = Date.now()
+  await expect(run('a cube')).rejects.toThrow(/taking too long/)
+  expect(Date.now() - t).toBeLessThan(1500)
+  expect(session.doc.parts).toHaveLength(0)
+  // A first attempt that fails late leaves too little time for another.
+  const before = stub.requests.length
+  stub.replies.push({ delay: 200, parts: [cube([{ type: 'fillet', radius: 8, edges: 'all' }])] })
+  await expect(run('a rounded cube')).rejects.toThrow(/taking too long/)
+  expect(stub.requests.length - before).toBe(1)
+  expect(session.doc.parts).toHaveLength(0)
+})
