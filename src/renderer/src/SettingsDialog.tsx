@@ -43,13 +43,13 @@ export function SettingsDialog({ settings, onClose, onSaved }: { settings: Setti
         {provider === 'ollama' && <label>
           Ollama model
           <select value={model} onChange={(e) => setModel(e.target.value)}>
-            {[...new Set([model, ...(models ?? [])])].map((m) => (
+            {[...new Set([model, RECOMMENDED_MODEL, ...(models ?? [])])].map((m) => (
               <option key={m} value={m}>{m}{models && !models.includes(m) ? ' (not installed)' : ''}</option>
             ))}
           </select>
           <small>
             {models === null ? "Ollama isn't running. Open the Ollama app, then reopen Settings."
-              : models && !models.includes(RECOMMENDED_MODEL) ? <>For the best results, run <code>ollama pull {RECOMMENDED_MODEL}</code> in Terminal.</>
+              : models && !models.includes(model) ? 'Not installed yet. After you save, the main window offers to download it.'
               : `${RECOMMENDED_MODEL} is recommended. Smaller models make many more mistakes.`}
           </small>
         </label>}

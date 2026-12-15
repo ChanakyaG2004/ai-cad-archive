@@ -3,12 +3,12 @@ import { readFile, rename, writeFile } from 'node:fs/promises'
 import { basename, extname, join } from 'node:path'
 import { z } from 'zod'
 import { documentSchema, emptyDocument, partSchema } from '../shared/schema'
-import type { ChatEvent, ExportFormat, MenuCommand, Result, Transcript, VoiceAccess } from '../shared/types'
+import type { AiStatus, ChatEvent, ExportFormat, MenuCommand, Result, Transcript, VoiceAccess } from '../shared/types'
 import { Agent, explainError } from './agent'
 import { WorkerKernel } from './kernel/client'
 import { LocalAgent } from './local-agent'
 import { log, logPath } from './log'
-import { listModels } from './ollama'
+import { listModels, pullModel, sameModel } from './ollama'
 import createKernelWorker from './kernel/worker?nodeWorker'
 import { Session } from './session'
 import { SettingsStore } from './settings'
@@ -56,6 +56,7 @@ function prepareSoon() {
 const voicePath = join(app.getPath('userData'), 'models', VOICE_MODEL.file)
 const speech = new Speech(voicePath)
 let voiceDownload: Promise<void> | null = null
+let modelDownload: Promise<void> | null = null
 const forgetConversation = () => {
   agent.reset()
   localAgent.reset()
@@ -302,6 +303,19 @@ function registerIpc() {
     return saved
   })
   ipcMain.handle('prepareAi', () => prepareAi())
+  ipcMain.handle('aiStatus', async (): Promise<AiStatus> => {
+    const { provider, model } = settings.view()
+    if (provider === 'anthropic') return settings.apiKey() ? 'ready' : 'needs-key'
+    const models = await listModels()
+    if (models === null) return 'no-ollama'
+    return models.some((m) => sameModel(m, model)) ? 'ready' : 'no-model'
+  })
+  ipcMain.handle('installModel', () => attempt(async () => {
+    const { model } = settings.view()
+    log('info', `Downloading ${model} through Ollama`)
+    await (modelDownload ??= pullModel(model, (f) => send('modelProgress', f)).finally(() => { modelDownload = null }))
+    prepareAi()
+  }))
   ipcMain.handle('putPart', (_e, part) => whenIdle(async () => session.putParts([partSchema.parse(part)])))
   ipcMain.handle('deletePart', (_e, id) => whenIdle(() => session.deleteParts([String(id)])))
   ipcMain.handle('undo', () => whenIdle(() => session.undo()))

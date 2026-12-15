@@ -18,30 +18,55 @@ export async function chat(messages: ChatMessage[], format: object, ctx: AgentCo
       options: { temperature: options.temperature, num_ctx: CONTEXT_TOKENS, num_predict: options.limit ?? 4096 }
     })
   })
-  let buffer = ''
   let content = ''
   let finished = false
-  const decoder = new TextDecoder()
-  const read = (line: string) => {
-    if (!line.trim()) return
-    const chunk = JSON.parse(line) as { message?: { content?: string }; error?: string; done?: boolean }
+  for await (const chunk of jsonLines<{ message?: { content?: string }; error?: string; done?: boolean }>(response)) {
     if (chunk.error) throw new AgentError(`Ollama stopped: ${chunk.error}`)
     if (!content && chunk.message?.content) ctx.emit({ type: 'status', text: 'Designing' })
     content += chunk.message?.content ?? ''
     finished ||= Boolean(chunk.done)
-  }
-  for await (const bytes of response.body!) {
     // Constrained models can get stuck writing blanks forever. Leaving the loop also stops Ollama.
     if (/\s{80}$/.test(content)) return content
-    buffer += decoder.decode(bytes, { stream: true })
-    const lines = buffer.split('\n')
-    buffer = lines.pop()!
-    lines.forEach(read)
   }
-  read(buffer)
   if (!finished) throw new AgentError('Ollama stopped before finishing. Try again.')
   return content
 }
+
+/** Ollama streams one JSON object per line, split at arbitrary points. */
+async function* jsonLines<T>(response: Response): AsyncGenerator<T> {
+  let buffer = ''
+  const decoder = new TextDecoder()
+  for await (const bytes of response.body!) {
+    buffer += decoder.decode(bytes, { stream: true })
+    const lines = buffer.split('\n')
+    buffer = lines.pop()!
+    for (const line of lines) if (line.trim()) yield JSON.parse(line) as T
+  }
+  if (buffer.trim()) yield JSON.parse(buffer) as T
+}
+
+/** Has Ollama download a model, reporting progress from 0 to 1. */
+export async function pullModel(model: string, onProgress: (fraction: number) => void): Promise<void> {
+  const response = await request('/api/pull', { method: 'POST', body: JSON.stringify({ model, stream: true }) })
+  // A model is several files; the progress is over all of them.
+  const layers = new Map<string, { total: number; completed: number }>()
+  let shown = -1
+  for await (const chunk of jsonLines<{ status?: string; digest?: string; total?: number; completed?: number; error?: string }>(response)) {
+    if (chunk.error) throw new AgentError(/not exist|not found|manifest/i.test(chunk.error)
+      ? `Ollama has no model called "${model}". Choose another in Settings.`
+      : `Ollama couldn't download the model: ${chunk.error}`, true)
+    if (chunk.digest && chunk.total) layers.set(chunk.digest, { total: chunk.total, completed: chunk.completed ?? 0 })
+    const all = [...layers.values()]
+    const total = all.reduce((sum, l) => sum + l.total, 0)
+    const percent = total ? Math.floor((all.reduce((sum, l) => sum + l.completed, 0) / total) * 100) : 0
+    if (percent !== shown) onProgress((shown = percent) / 100)
+    if (chunk.status === 'success') return
+  }
+  throw new AgentError('The download stopped before finishing. Check your internet connection and try again.')
+}
+
+/** Whether a model name from Ollama's list is the one asked for; "llama3" is installed as "llama3:latest". */
+export const sameModel = (installed: string, wanted: string) => installed === wanted || installed === `${wanted}:latest`
 
 export async function request(path: string, init: RequestInit = {}): Promise<Response> {
   let response: Response

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { build, exportModel } from '../src/main/kernel/build'
-import { listModels } from '../src/main/ollama'
+import { listModels, pullModel, sameModel } from '../src/main/ollama'
 import { droppedUnit, LocalAgent, restoreExact, SYSTEM } from '../src/main/local-agent'
 import { Session } from '../src/main/session'
 import type { ChatEvent } from '../src/shared/types'
@@ -150,4 +150,13 @@ it('explains a missing model and a stopped Ollama', async () => {
   stub.close()
   await expect(ask('x')).rejects.toThrow(/Open the Ollama app/)
   expect(await listModels()).toBeNull()
+})
+
+it('downloads a model through Ollama, with progress over all its files', async () => {
+  const seen: number[] = []
+  await pullModel('qwen3.5:9b', (f) => seen.push(f))
+  expect(seen).toEqual([0, 0.25, 1])
+  await expect(pullModel('nope', () => {})).rejects.toMatchObject({ openSettings: true, message: expect.stringMatching(/no model called "nope"/) })
+  expect(sameModel('llama3:latest', 'llama3')).toBe(true)
+  expect(sameModel('llama3:8b', 'llama3')).toBe(false)
 })

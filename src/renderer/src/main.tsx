@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { gridFor } from '../../shared/grid'
 import type { Shape } from '../../shared/schema'
-import type { Api, AppState, ExportFormat, Result, Settings } from '../../shared/types'
+import type { AiStatus, Api, AppState, ExportFormat, Result, Settings } from '../../shared/types'
+import { AiSetup } from './AiSetup'
 import { Inspector } from './Inspector'
 import { SettingsDialog } from './SettingsDialog'
 import { useVoice } from './useVoice'
@@ -56,6 +57,21 @@ function App({ initial, initialSettings }: { initial: AppState; initialSettings:
 
   const selected = state.doc.parts.find((p) => p.id === selectedId)
   const report = useCallback((r: Result) => { if (!r.ok) setToast(r.error) }, [])
+
+  // Unknown at first; treated as ready so a working setup never flashes the setup card.
+  const [aiStatus, setAiStatus] = useState<AiStatus | null>(null)
+  const checkAi = useCallback(() => void window.cad.aiStatus().then(setAiStatus, () => {}), [])
+  useEffect(() => {
+    checkAi()
+    window.addEventListener('focus', checkAi)
+    return () => window.removeEventListener('focus', checkAi)
+  }, [checkAi])
+  useEffect(() => {
+    // While something is missing, keep looking, so installing Ollama is noticed without a click.
+    if (!aiStatus || aiStatus === 'ready') return
+    const t = setInterval(checkAi, 4000)
+    return () => clearInterval(t)
+  }, [aiStatus, checkAi])
 
   useEffect(() => {
     const v = (viewport.current = new Viewport(host.current!, setSelectedId))
@@ -165,6 +181,8 @@ function App({ initial, initialSettings }: { initial: AppState; initialSettings:
       // The model was rolled back, so drop any half-finished reply that claims otherwise.
       setMessages((m) => [...(m.at(-1)?.role === 'ai' ? m.slice(0, -1) : m), { role: 'error', text: r.error, openSettings: r.openSettings }])
       setDraft((d) => d || text)
+      // Ollama may have been quit, or the model removed, since the last look.
+      checkAi()
     }
     composer.current?.focus()
   }
@@ -211,7 +229,10 @@ function App({ initial, initialSettings }: { initial: AppState; initialSettings:
 
       <section className="chat">
         <div className="log" ref={log} aria-live="polite">
-          {messages.length === 0 && (
+          {aiStatus && aiStatus !== 'ready' && (
+            <AiSetup status={aiStatus} settings={settings} onOpenSettings={() => setShowSettings(true)} onRecheck={checkAi} />
+          )}
+          {messages.length === 0 && (!aiStatus || aiStatus === 'ready') && (
             <div className="intro">
               <h1>Describe a part.</h1>
               <p>Give the sizes you care about. Anything you leave out gets a sensible value that you can change.</p>
@@ -295,7 +316,7 @@ function App({ initial, initialSettings }: { initial: AppState; initialSettings:
       </main>
 
       <Inspector state={state} settings={settings} selected={selected} onSelect={setSelectedId} onError={setToast} />
-      {showSettings && <SettingsDialog settings={settings} onSaved={setSettings} onClose={() => setShowSettings(false)} />}
+      {showSettings && <SettingsDialog settings={settings} onSaved={(s) => { setSettings(s); checkAi() }} onClose={() => setShowSettings(false)} />}
     </div>
   )
 }

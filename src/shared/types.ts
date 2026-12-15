@@ -58,6 +58,9 @@ export type ChatEvent =
 
 export type Result = { ok: true } | { ok: false; error: string; openSettings?: boolean; cancelled?: boolean }
 
+/** Whether a request could run right now, and if not, what the user has to set up first. */
+export type AiStatus = 'ready' | 'no-ollama' | 'no-model' | 'needs-key'
+
 export type VoiceAccess = 'ready' | 'needs-model' | 'denied'
 export type Transcript = { ok: true; text: string } | { ok: false; error: string }
 
@@ -73,6 +76,10 @@ export interface Api {
   cancelChat(): Promise<void>
   /** The user is about to ask for something, so get the AI ready. */
   prepareAi(): Promise<void>
+  aiStatus(): Promise<AiStatus>
+  /** Has Ollama download the chosen model. */
+  installModel(): Promise<Result>
+  onModelProgress(fn: (fraction: number) => void): () => void
   putPart(part: Part): Promise<Result>
   deletePart(id: string): Promise<Result>
   /** Checks for the speech model, then asks for the microphone if that hasn't been decided. */

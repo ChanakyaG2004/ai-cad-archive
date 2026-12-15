@@ -49,6 +49,14 @@ export async function startOllamaStub(replies) {
     for await (const chunk of req) body += chunk
     if (req.url === '/api/tags') return res.end(JSON.stringify({ models: [{ name: 'qwen3.5:9b', capabilities: ['completion'] }] }))
     if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['completion', 'thinking'] }))
+    if (req.url === '/api/pull') {
+      // Two files of different sizes, finishing at different times.
+      const lines = JSON.parse(body).model === 'nope'
+        ? [{ status: 'pulling manifest' }, { error: 'pull model manifest: file does not exist' }]
+        : [{ status: 'pulling manifest' }, { status: 'pulling a', digest: 'a', total: 300, completed: 0 },
+            { status: 'pulling b', digest: 'b', total: 100, completed: 100 }, { status: 'pulling a', digest: 'a', total: 300, completed: 300 }, { status: 'success' }]
+      return res.end(lines.map((l) => JSON.stringify(l) + '\n').join(''))
+    }
     const parsed = JSON.parse(body)
     requests.push(parsed)
     if (parsed.options.num_predict === 1) return res.end('{}')
