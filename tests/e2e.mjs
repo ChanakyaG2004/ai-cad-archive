@@ -14,6 +14,8 @@ const profile = mkdtempSync(join(tmpdir(), 'aicad-profile-'))
 const real = Boolean(process.env.REAL_OLLAMA)
 const ollama = await startOllamaStub([{ ...BARS, reply: 'The top bar is crossed over the bottom one.' }])
 const stub = await startStub([{ status: 401 }])
+// First run: Ollama is there but the model isn't, until the app downloads it.
+if (!real) ollama.models.length = 0
 // VOICE_MODEL=path/to/ggml-small.en-q5_1.bin also tests speech, by playing a spoken phrase into the microphone (macOS).
 const voiceModel = process.env.VOICE_MODEL
 const wav = join(profile, 'speech.wav')
@@ -37,6 +39,11 @@ try {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath })
   }, path)
 
+  if (!real) {
+    await page.getByText('One more step.').waitFor()
+    await shot('0-setup')
+    await button('Download the model').click()
+  }
   await page.getByText('Describe a part.').waitFor()
   await shot('1-empty')
 
@@ -105,6 +112,11 @@ try {
   await button('Cylinder').click()
   await page.getByRole('heading', { name: 'Cylinder 1' }).waitFor()
   await shot('4-starters')
+  // Delete removes the selected part, and Undo brings it back.
+  await page.keyboard.press('Backspace')
+  await page.waitForFunction(() => window.cad.getState().then((s) => s.doc.parts.length === 1))
+  await button('Undo').click()
+  await page.waitForFunction(() => window.cad.getState().then((s) => s.doc.parts.length === 2))
   // A vague request gets a question, and tapping an answer builds it.
   const ask = page.getByRole('textbox', { name: 'Describe what' })
   ollama.replies.push(

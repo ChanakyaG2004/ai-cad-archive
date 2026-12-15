@@ -44,10 +44,12 @@ export async function startStub(replies) {
 /** Stands in for Ollama. Each reply is the JSON object the model writes, or { status }. */
 export async function startOllamaStub(replies) {
   const requests = []
+  // Installed models. Empty it to see the first-run setup; a successful pull installs one.
+  const models = ['qwen3.5:9b']
   const server = createServer(async (req, res) => {
     let body = ''
     for await (const chunk of req) body += chunk
-    if (req.url === '/api/tags') return res.end(JSON.stringify({ models: [{ name: 'qwen3.5:9b', capabilities: ['completion'] }] }))
+    if (req.url === '/api/tags') return res.end(JSON.stringify({ models: models.map((name) => ({ name, capabilities: ['completion'] })) }))
     if (req.url === '/api/show') return res.end(JSON.stringify({ capabilities: ['completion', 'thinking'] }))
     if (req.url === '/api/pull') {
       // Two files of different sizes, finishing at different times.
@@ -55,6 +57,8 @@ export async function startOllamaStub(replies) {
         ? [{ status: 'pulling manifest' }, { error: 'pull model manifest: file does not exist' }]
         : [{ status: 'pulling manifest' }, { status: 'pulling a', digest: 'a', total: 300, completed: 0 },
             { status: 'pulling b', digest: 'b', total: 100, completed: 100 }, { status: 'pulling a', digest: 'a', total: 300, completed: 300 }, { status: 'success' }]
+      const { model } = JSON.parse(body)
+      if (model !== 'nope' && !models.includes(model)) models.push(model)
       return res.end(lines.map((l) => JSON.stringify(l) + '\n').join(''))
     }
     const parsed = JSON.parse(body)
@@ -70,7 +74,7 @@ export async function startOllamaStub(replies) {
     setTimeout(() => res.end(raw.slice(57)), 10)
   })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
-  return { requests, replies, url: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections(); server.close() } }
+  return { requests, replies, models, url: `http://127.0.0.1:${server.address().port}`, close: () => { server.closeAllConnections(); server.close() } }
 }
 
 export const BARS = {

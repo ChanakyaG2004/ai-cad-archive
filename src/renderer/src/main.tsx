@@ -293,7 +293,7 @@ function App({ initial, initialSettings }: { initial: AppState; initialSettings:
           {selected && <p className="context">About <b>{selected.name}</b></p>}
           <textarea
             ref={composer} value={draft} rows={3} autoFocus aria-label="Describe what to build or change"
-            placeholder={answering ? 'Answer here, or hold Space' : selected ? 'Make it 5 mm taller' : state.doc.parts.length ? 'What should change?' : 'What do you want to make?'}
+            placeholder={answering ? 'Answer here, or hold Space' : selected ? (settings.unit === 'in' ? 'Make it 1/4 in taller' : 'Make it 5 mm taller') : state.doc.parts.length ? 'What should change?' : 'What do you want to make?'}
             onChange={(e) => {
               if (!draft) void window.cad.prepareAi()
               setDraft(e.target.value)

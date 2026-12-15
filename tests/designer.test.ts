@@ -5,7 +5,7 @@ import { EXAMPLES } from '../src/main/design/examples'
 import { pieceSchema, toParts } from '../src/main/design/pieces'
 import { DESIGN_SYSTEM } from '../src/main/design/prompt'
 import { build, exportModel } from '../src/main/kernel/build'
-import { LocalAgent, SYSTEM } from '../src/main/local-agent'
+import { LocalAgent } from '../src/main/local-agent'
 import { Session } from '../src/main/session'
 import { partSchema } from '../src/shared/schema'
 import type { ChatEvent } from '../src/shared/types'
@@ -110,7 +110,7 @@ it('a detailed model exports as one watertight-ready file in each format', { tim
   for (const f of ['stl', '3mf', 'step'] as const) expect((await exportModel(session.doc, f, null)).length, f).toBeGreaterThan(10_000)
 })
 
-it('keeps both sets of instructions short enough for Ollama to resume from', () => {
+// The plain-part instructions are checked in local-agent.test.ts.
+it('keeps the detailed-model instructions short enough for Ollama to resume from', () => {
   expect(DESIGN_SYSTEM.length).toBeLessThanOrEqual(6400)
-  expect(SYSTEM.length).toBeLessThanOrEqual(6410)
 })
