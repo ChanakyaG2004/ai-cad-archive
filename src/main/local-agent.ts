@@ -154,6 +154,62 @@ User: make a wheel
 User: a flat T shape, 50 by 30 with 10 wide arms, 15 thick
 {"plan":"T outline on the bed, 50 by 30 with 10 wide arms, pulled up 15.","parts":[{"id":"t_block","name":"T block","base":{"kind":"extrude","points":[[-5,0],[5,0],[5,20],[25,20],[25,30],[-25,30],[-25,20],[-5,20]],"h":15},"features":[],"placement":{"mode":"at","position":[0,0,0]}}],"delete":[],"assumptions":[],"reply":"Here's the T shape."}`
 
+/**
+ * Small models sometimes repeat themselves: the changed part, then the old one again, and again,
+ * until they run out of room. The first copy is the answer; the rest only cost time.
+ */
+const PART_START = /\{\s*"id"\s*:\s*"([^"]+)"\s*,\s*"name"/g
+export const repeatsAPart = (content: string) => {
+  const ids = [...content.matchAll(PART_START)].map((m) => m[1])
+  return new Set(ids).size < ids.length
+}
+
+/** Two parts can't share an id. Keep the first, which is what the model meant before it started repeating. */
+function firstOfEach(parts: unknown): unknown {
+  if (!Array.isArray(parts)) return parts
+  const seen = new Set<unknown>()
+  return parts.filter((p) => {
+    const id = (p as { id?: unknown })?.id
+    if (seen.has(id)) return false
+    seen.add(id)
+    return true
+  })
+}
+
+/** A reply cut off part-way: keep the parts that were finished, or nothing if none were. */
+export function salvage(content: string): Record<string, unknown> | null {
+  const start = content.search(/"parts"\s*:\s*\[/)
+  if (start < 0) return null
+  const parts: unknown[] = []
+  let depth = 0
+  let from = -1
+  let inString = false
+  let escaped = false
+  for (let i = content.indexOf('[', start) + 1; i < content.length; i++) {
+    const c = content[i]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (c === '\\') escaped = true
+      else if (c === '"') inString = false
+    } else if (c === '"') inString = true
+    else if (c === '{' || c === '[') {
+      if (depth++ === 0) from = i
+    } else if (c === '}' || c === ']') {
+      if (depth === 0) break // the end of the list
+      if (--depth === 0) {
+        try {
+          parts.push(JSON.parse(content.slice(from, i + 1)))
+        } catch {
+          return null
+        }
+      }
+    }
+  }
+  if (!parts.length) return null
+  const plan = content.match(/"plan"\s*:\s*"((?:[^"\\]|\\.)*)"/)?.[1]
+  return { plan: plan ? JSON.parse(`"${plan}"`) : '', parts, delete: [], assumptions: [], reply: '' }
+}
+
 /** Matches the button in the window, and what people say instead of pressing it. */
 const YOU_DECIDE = /^\s*(you (decide|choose|pick)|whatever|anything|surprise me|i don'?t (care|mind|know))\b/i
 
@@ -289,7 +345,7 @@ export class LocalAgent {
     for (let i = 0; i < MAX_ATTEMPTS; i++) {
       ctx.emit({ type: 'status', text: i === 0 ? 'Thinking' : 'That didn’t build, trying again' })
       // Reasoning first is several times slower but more careful, so save it for when quick answers fail.
-      const content = await chat(messages, mayAsk ? FORMAT : FORMAT_NO_QUESTIONS, ctx, { temperature: i ? 0.4 : 0, think: i === MAX_ATTEMPTS - 1 })
+      const content = await chat(messages, mayAsk ? FORMAT : FORMAT_NO_QUESTIONS, ctx, { temperature: i ? 0.4 : 0, think: i === MAX_ATTEMPTS - 1, stopWhen: repeatsAPart })
       const problem = await this.apply(content, text, mayAsk, ctx)
       if (typeof problem !== 'string') {
         if (problem.question) {
@@ -314,10 +370,11 @@ export class LocalAgent {
     try {
       json = JSON.parse(content)
     } catch {
-      return 'The JSON was incomplete.'
+      json = salvage(content)
+      if (!json) return 'The JSON was incomplete.'
     }
     const raw = json as { parts?: unknown }
-    if (raw && typeof raw === 'object') raw.parts = restoreExact(text, raw.parts, this.session.doc.parts)
+    if (raw && typeof raw === 'object') raw.parts = restoreExact(text, firstOfEach(raw.parts), this.session.doc.parts)
     const parsed = replySchema.safeParse(json)
     if (!parsed.success) return z.prettifyError(parsed.error)
     const { parts, assumptions, reply } = parsed.data

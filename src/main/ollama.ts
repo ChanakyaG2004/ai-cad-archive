@@ -5,7 +5,13 @@ const ollamaUrl = () => process.env.AICAD_OLLAMA_URL ?? 'http://127.0.0.1:11434'
 export const CONTEXT_TOKENS = 16_384
 export const KEEP_LOADED_SECONDS = 30 * 60
 export interface ChatMessage { role: 'system' | 'user' | 'assistant'; content: string }
-export interface ChatOptions { temperature: number; think?: boolean; limit?: number }
+export interface ChatOptions {
+  temperature: number
+  think?: boolean
+  limit?: number
+  /** Stop reading early once the reply so far shows it has gone wrong. */
+  stopWhen?: (content: string) => boolean
+}
 
 /** Asks for one JSON object in the given format and returns its text. */
 export async function chat(messages: ChatMessage[], format: object, ctx: AgentContext & { model: string }, options: ChatOptions): Promise<string> {
@@ -26,7 +32,7 @@ export async function chat(messages: ChatMessage[], format: object, ctx: AgentCo
     content += chunk.message?.content ?? ''
     finished ||= Boolean(chunk.done)
     // Constrained models can get stuck writing blanks forever. Leaving the loop also stops Ollama.
-    if (/\s{80}$/.test(content)) return content
+    if (/\s{80}$/.test(content) || options.stopWhen?.(content)) return content
   }
   if (!finished) throw new AgentError('Ollama stopped before finishing. Try again.')
   return content

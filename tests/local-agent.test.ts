@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { build, exportModel } from '../src/main/kernel/build'
 import { listModels, pullModel, sameModel } from '../src/main/ollama'
-import { droppedUnit, LocalAgent, restoreExact, SYSTEM } from '../src/main/local-agent'
+import { droppedUnit, LocalAgent, repeatsAPart, restoreExact, salvage, SYSTEM } from '../src/main/local-agent'
 import { Session } from '../src/main/session'
 import type { ChatEvent } from '../src/shared/types'
 // @ts-expect-error plain JS helper shared with the end-to-end test
@@ -159,4 +159,27 @@ it('downloads a model through Ollama, with progress over all its files', async (
   await expect(pullModel('nope', () => {})).rejects.toMatchObject({ openSettings: true, message: expect.stringMatching(/no model called "nope"/) })
   expect(sameModel('llama3:latest', 'llama3')).toBe(true)
   expect(sameModel('llama3:8b', 'llama3')).toBe(false)
+})
+
+it('keeps the first copy when the model starts repeating a part, and stops it early', async () => {
+  stub.replies.push({ parts: [cube([{ type: 'hole', face: 'top', d: 6 }])], reply: 'A block.' })
+  await ask('a block with a hole')
+  const changed = JSON.stringify(cube([{ type: 'hole', face: 'top', d: 9 }]))
+  const old = JSON.stringify(cube([{ type: 'hole', face: 'top', d: 6 }]))
+  // What qwen3.5 really did: the change, then the old part over and over until it ran out of room.
+  stub.replies.push({ rawText: `{"plan":"Hole to 9 mm.","parts":[${changed},${old},${old},${old},{"id":"a","na` })
+  await ask('change the hole to 9 mm')
+  expect(stub.requests).toHaveLength(2)
+  expect(session.doc.parts[0].features[0]).toMatchObject({ d: 9 })
+})
+
+it('salvages finished parts from a reply that was cut off', () => {
+  const box = { id: 'b', name: 'B "quoted" {x}', base: { kind: 'box', x: 1, y: 1, z: 1 } }
+  expect(salvage(`{"plan":"A \\"b\\".","parts":[${JSON.stringify(box)},{"id":"c","base":{"ki`)).toEqual(
+    { plan: 'A "b".', parts: [box], delete: [], assumptions: [], reply: '' })
+  expect(salvage(`{"plan":"x","parts":[${JSON.stringify(box)}],"delete":[],"assump`)).toMatchObject({ parts: [box] })
+  expect(salvage('{"plan":"x","parts":[{"id":"c","base"')).toBeNull()
+  expect(salvage('{"plan":"still thinking')).toBeNull()
+  expect(repeatsAPart('{"parts":[{"id":"a","name":"A"},{"id":"b","name":"B","placement":{"target":"a"}}]')).toBe(false)
+  expect(repeatsAPart('{"parts":[{"id":"a","name":"A"},{"id": "a", "name":"A"')).toBe(true)
 })
