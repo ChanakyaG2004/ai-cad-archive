@@ -105,6 +105,7 @@ export class Designer {
       const reply = parse(content)
       if (typeof reply === 'string') problem = reply
       else {
+        reply.remove = keptAnyway(reply, start, text)
         const changed = applyChange(start, reply)
         const added = new Set(reply.add.map((p) => p.id))
         const pieces = repair(changed, (id) => added.has(id))
@@ -231,6 +232,24 @@ export function wholeScale(text: string, toSize: number | null): number | null {
   if (/\b(twice|double|two times)\b.*\b(big|size|large)|\bdouble (it|the size)/i.test(said)) return 2
   if (/\bhalf (the size|as big)|\bhalve\b/i.test(said)) return 0.5
   return null
+}
+
+/** The pieces a model is built around. The instructions say never to remove them; the model sometimes does. */
+const MAIN = new Set(['body', 'head', 'walls', 'legs', 'wheels', 'hull', 'fuselage'])
+
+/**
+ * What the AI asked to remove, less what it can't have meant: a piece it also gave new sizes (it
+ * resized the kangaroo's head and removed it in the same reply), and the main masses, unless the user
+ * asked for that themselves ("without wheels", "remove the head").
+ */
+export function keptAnyway(reply: { change: { id: string }[]; remove: string[] }, pieces: Piece[], text: string): string[] {
+  const resized = new Set(reply.change.map((c) => c.id))
+  const asked = (word: string) => new RegExp(`\\b(remove|delete|without|no|take off|get rid of)\\b[^.]*\\b${word.replace(/s$/, '')}`, 'i').test(text)
+  return reply.remove.filter((id) => {
+    if (resized.has(id)) return false
+    const main = id.split('_').find((w) => MAIN.has(w))
+    return !main || !pieces.some((p) => p.id === id) || asked(main)
+  })
 }
 
 /** Words that change what's there rather than ask for something new. */

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { exampleFor, mightBeAThing } from '../src/main/design/choose'
-import { largestScale, mentionsPiece, onlyTheExample, pieceOf, replaces, statedSize, wholeScale } from '../src/main/design/designer'
+import { keptAnyway, largestScale, mentionsPiece, onlyTheExample, pieceOf, replaces, statedSize, wholeScale } from '../src/main/design/designer'
 import { EXAMPLES } from '../src/main/design/examples'
 import { pieceSchema, toParts } from '../src/main/design/pieces'
 import { DESIGN_SYSTEM } from '../src/main/design/prompt'
@@ -220,5 +220,30 @@ describe('a request that only names an example', () => {
     reply({ reply: "It's already a house." })
     await ask('a nice cosy house')
     expect(events).toContainEqual({ type: 'text', text: "Here's a two-storey house." })
+  })
+})
+
+describe('what the AI may remove', () => {
+  it('keeps the head of a kangaroo the AI resized and removed in the same reply', { timeout: 60_000 }, async () => {
+    // qwen3.5's real answers for "a kangaroo": the closest example, then the changes.
+    stub.replies.push({ raw: { closest: 'a standing dog, 100 mm long' } })
+    reply({
+      change: [{ id: 'body', tall: 65 }, { id: 'legs', tall: 70 }, { id: 'neck', tall: 15 }, { id: 'head', tall: 20 }, { id: 'muzzle', tall: 6 }, { id: 'nose', tall: 3 }, { id: 'eyes', tall: 4 }, { id: 'ears', tall: 10 }, { id: 'tail', tall: 80 }],
+      remove: ['chest', 'neck', 'collar', 'head', 'muzzle', 'nose', 'eyes', 'ears'],
+      add: [{ id: 'arms', shape: 'cylinder', wide: 6, deep: 6, tall: 25, on: 'body', sides: ['front'], at: [[30, 80], [70, 80]], color: 'tan' }],
+      reply: "Here's your kangaroo."
+    })
+    await ask('a kangaroo')
+    for (const id of ['head', 'ears', 'eyes', 'nose', 'arms']) expect(part(id), id).toBeTruthy()
+    expect(part('collar')).toBeUndefined()
+    expect(part('chest')).toBeUndefined()
+  })
+
+  it('removes a main piece only when the user asks for it', () => {
+    const dog = EXAMPLES.find((e) => e.words[0] === 'dog')!.pieces.map((p) => pieceSchema.parse(p))
+    const r = { change: [], remove: ['head', 'tail'] }
+    expect(keptAnyway(r, dog, 'turn it into a cat')).toEqual(['tail'])
+    expect(keptAnyway(r, dog, 'remove the head')).toEqual(['head', 'tail'])
+    expect(keptAnyway({ change: [], remove: ['legs'] }, dog, 'a snake, without legs')).toEqual(['legs'])
   })
 })
