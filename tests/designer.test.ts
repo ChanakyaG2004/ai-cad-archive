@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { exampleFor, mightBeAThing } from '../src/main/design/choose'
-import { statedSize, wholeScale } from '../src/main/design/designer'
+import { largestScale, mentionsPiece, pieceOf, replaces, statedSize, wholeScale } from '../src/main/design/designer'
 import { EXAMPLES } from '../src/main/design/examples'
 import { pieceSchema, toParts } from '../src/main/design/pieces'
 import { DESIGN_SYSTEM } from '../src/main/design/prompt'
@@ -113,4 +113,97 @@ it('a detailed model exports as one watertight-ready file in each format', { tim
 // The plain-part instructions are checked in local-agent.test.ts.
 it('keeps the detailed-model instructions short enough for Ollama to resume from', () => {
   expect(DESIGN_SYSTEM.length).toBeLessThanOrEqual(6400)
+})
+
+// Found in review. Each was reproduced against the real kernel before it was fixed.
+describe('editing a detailed model', () => {
+  const pieces = (title: string) => EXAMPLES.find((e) => e.title.includes(title))!.pieces.map((p) => pieceSchema.parse(p))
+  const mine = () => partSchema.parse({ id: 'mine', name: 'Mine', base: { kind: 'box', x: 5, y: 5, z: 5 }, placement: { mode: 'at', position: [150, 0, 0] } })
+  const designWidth = () => {
+    const b = session.built.filter((x) => x.id !== 'mine')
+    return Math.max(...b.map((x) => x.bounds.max[0])) - Math.min(...b.map((x) => x.bounds.min[0]))
+  }
+  const ask2 = (text: string, selectedId: string | null) => agent.run(text, {
+    model: 'qwen3.5:9b', bed: [256, 256, 256], unit: 'mm', selectedId, askQuestions: true, signal: new AbortController().signal, emit: (e) => events.push(e)
+  })
+
+  it('leaves parts the user added where they are', { timeout: 60_000 }, async () => {
+    reply({})
+    await ask('a car')
+    await session.putParts([mine()])
+    for (const color of ['red', 'blue']) {
+      reply({ change: [{ id: 'roof', color }] })
+      await ask(`make the roof ${color}`)
+    }
+    expect(session.built.find((b) => b.id === 'mine')!.bounds.min[2]).toBe(0)
+    expect(Math.min(...session.built.map((b) => b.bounds.min[2]))).toBeCloseTo(0, 2)
+  })
+
+  it('keeps the user\'s parts when an edit also gives a size, and measures the design alone', { timeout: 60_000 }, async () => {
+    reply({})
+    await ask('a house')
+    await session.putParts([mine()])
+    reply({ size: { wide: 200 }, change: [{ id: 'roof', color: 'red' }] })
+    await ask('make the roof red and the whole house 200 mm wide please')
+    expect(part('mine')).toBeTruthy()
+    expect(designWidth()).toBeCloseTo(200, 0)
+  })
+
+  it('refuses a size its pieces could not be read back at, and keeps working', { timeout: 60_000 }, async () => {
+    reply({})
+    await ask('a house')
+    const before = session.doc
+    await expect(ask('make it 6000 mm wide')).rejects.toThrow(/can't go past 3 m/)
+    expect(session.doc).toBe(before)
+    expect(largestScale(pieces('house'))).toBeGreaterThan(10)
+    reply({ change: [{ id: 'chimney', color: 'blue' }] })
+    await ask('make the chimney blue')
+    expect(part('chimney').color).toBe('#4474a8')
+  })
+
+  it('does not take the size of a detail for the size of the model', { timeout: 60_000 }, async () => {
+    reply({})
+    await ask('a house with a 30 mm wide door')
+    expect(designWidth()).toBeGreaterThan(100)
+    expect(mentionsPiece('make the window on this wall twice as big', pieces('house'))).toBe(true)
+    expect(mentionsPiece('make it twice as big', pieces('house'))).toBe(false)
+  })
+
+  it('changes what is there instead of starting over', () => {
+    expect(replaces('make towers taller', pieces('castle'))).toBe(false)
+    expect(replaces('make bed longer', pieces('pickup'))).toBe(false)
+    expect(replaces('make me a car', pieces('house'))).toBe(true)
+    expect(replaces('build a castle with a big door', pieces('house'))).toBe(true)
+  })
+
+  it('lets the AI change a piece the user edited by hand', { timeout: 60_000 }, async () => {
+    reply({})
+    await ask('a car')
+    await session.putParts([{ ...part('roof'), color: '#123456' }])
+    reply({ change: [{ id: 'roof', tall: 6 }] })
+    await ask('make the roof 6 mm thick')
+    expect(part('roof').base).toMatchObject({ z: 6 })
+  })
+
+  it('knows which piece is selected', { timeout: 60_000 }, async () => {
+    expect(pieceOf('cab_roof', pieces('pickup'))?.id).toBe('cab_roof')
+    expect(pieceOf('wheels_rim', pieces('pickup'))?.id).toBe('wheels')
+    expect(pieceOf('wheels_spare', pieces('pickup'))).toBeUndefined()
+    reply({})
+    await ask('a pickup truck')
+    reply({ change: [{ id: 'cab_roof', color: 'blue' }] })
+    await ask2('make this blue', 'cab_roof')
+    expect(stub.requests.at(-1).messages[1].content).toContain('SELECTED: cab_roof\n')
+  })
+
+  it('keeps sub-parts the user deleted deleted', { timeout: 60_000 }, async () => {
+    reply({})
+    await ask('a car')
+    await session.deleteParts(['wheels_rim'])
+    reply({ change: [{ id: 'roof', color: 'red' }] })
+    await ask('make the roof red')
+    expect(part('wheels')).toBeTruthy()
+    expect(part('wheels_rim')).toBeUndefined()
+    expect(part('wheels_hub')).toBeUndefined()
+  })
 })

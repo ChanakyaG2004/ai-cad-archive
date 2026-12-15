@@ -6,7 +6,7 @@ const PLAIN = /\b(box|cube|block|cylinder|tube|pipe|ring|washer|disc|disk|plate|
 export const NEW_THING = /\b(make|build|create|design|model|draw|generate|give|want|need|like|print)\b(?!\s+(it|this|that|the|them|these|its)\b)|^\s*an?\b/i
 
 /** What's being asked for, without "with a garage" or "on a hill", which name other things. */
-const subject = (text: string) => text.toLowerCase().replace(/\b(with|on|in|for|next to|beside|that|which|and|having|standing|made of|like)\b.*/s, '')
+export const subject = (text: string) => text.toLowerCase().replace(/\b(with|on|in|for|next to|beside|that|which|and|having|standing|made of|like)\b.*/s, '')
 const mentions = (text: string, word: string) => text.matchAll(new RegExp(`\\b${word.replace(' ', '[ -]?')}(s|es)?\\b`, 'g'))
 
 export interface Choice { example: Example; certain: boolean }

@@ -17,7 +17,12 @@ export const SHAPES = [
   'window', 'door', 'tire', 'stairs', 'column', 'fence', 'battlements'
 ] as const
 
-const mm = z.number().min(0.4).max(3000)
+/** Extra parts some shapes bring with them, named `${piece}_${name}`. Keep in step with shapes() below. */
+export const SUB_PARTS = ['glass', 'leaf', 'knob', 'rim', 'hub'] as const
+
+/** Limits on a piece's own numbers. Scaling a design must stay inside them, or the piece can't be read back. */
+export const LIMITS = { mm: 3000, round: 500, hollow: 100, sink: 500 }
+const mm = z.number().min(0.4).max(LIMITS.mm)
 const color = z.enum(Object.keys(COLORS) as [Color, ...Color[]])
 export const pieceSchema = z.object({
   id: z.string().regex(/^[a-z0-9_]{1,40}$/, 'use lower case letters, digits and _'),
@@ -30,10 +35,10 @@ export const pieceSchema = z.object({
   color2: color.optional(),
   cut: z.boolean().optional(),
   lines: z.enum(['across', 'up']).optional(),
-  round: z.number().min(0).max(500).optional(),
-  hollow: z.number().min(0).max(100).optional(),
+  round: z.number().min(0).max(LIMITS.round).optional(),
+  hollow: z.number().min(0).max(LIMITS.hollow).optional(),
   top: z.number().min(0).max(300).optional(),
-  sink: z.number().min(-500).max(500).optional()
+  sink: z.number().min(-LIMITS.sink).max(LIMITS.sink).optional()
 })
 export type Piece = z.output<typeof pieceSchema>
 

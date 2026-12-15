@@ -6,9 +6,9 @@ import { chat, type ChatMessage } from '../ollama'
 import type { Session } from '../session'
 import { AgentError, jsonSchema, type AgentContext } from '../tools'
 import { applyChange, changeSchema } from './change'
-import { exampleFor, mightBeAThing, NEW_THING } from './choose'
+import { exampleFor, mightBeAThing, NEW_THING, subject } from './choose'
 import { EXAMPLES, type Example } from './examples'
-import { pieceSchema, toParts, type Piece } from './pieces'
+import { LIMITS, pieceSchema, SUB_PARTS, toParts, type Piece } from './pieces'
 import { DESIGN_SYSTEM } from './prompt'
 import { repair } from './repair'
 
@@ -36,7 +36,7 @@ export class Designer {
   async route(text: string, ctx: Context): Promise<Example | 'edit' | null> {
     const { doc } = this.session
     const named = NEW_THING.test(text) ? exampleFor(text) : null
-    if (doc.design?.length) return named && replaces(text) ? named : 'edit'
+    if (doc.design?.length) return named && replaces(text, current(doc)) ? named : 'edit'
     if (doc.parts.length) return null
     if (named) return named
     if (!mightBeAThing(text)) return null
@@ -55,21 +55,26 @@ export class Designer {
     const fresh = from !== 'edit'
     const before = this.session.doc
     const start: Piece[] = fresh ? from.pieces.map((p) => pieceSchema.parse(p)) : current(before)
-    const wanted = statedSize(text)
-    const extras = fresh ? [] : added(before, start)
-    const factor = fresh || ctx.selectedId ? null : wholeScale(text, wanted && wanted.mm / this.extent()[AXES[wanted.axis]])
+    // "A house with a 30 mm wide door" and "make the window 20 mm wide" give a size, but not of the whole model.
+    const aboutAPiece = !fresh && mentionsPiece(text, start)
+    const stated = statedSize(fresh ? mainClause(text) : text)
+    const wanted = aboutAPiece ? null : stated
+    const extras = fresh ? [] : added(before)
+    // Sub-parts the user deleted by hand, like a door's knob, stay deleted.
+    const omit = fresh ? new Set<string>() : deletedSubParts(before, start)
+    const factor = fresh || ctx.selectedId || aboutAPiece ? null : wholeScale(text, wanted && wanted.mm / this.extent(start)[AXES[wanted.axis]])
     if (factor) {
       ctx.emit({ type: 'status', text: 'Building' })
-      await this.show(start.map((p) => scale(p, factor)), extras, ctx)
-      return { reply: `Now ${this.extent().map((n) => Math.round(n)).join(' × ')} mm.`, assumptions: [] }
+      await this.show(scaleAll(start, factor), extras, omit, ctx)
+      return { reply: `Now ${this.extent(start).map((n) => Math.round(n)).join(' × ')} mm.`, assumptions: [] }
     }
     if (fresh) {
       // Something to look at straight away, while the AI works out the changes.
       ctx.emit({ type: 'status', text: `Starting from ${from.title.replace(/,.*/, '')}` })
-      await this.show(start, [], ctx)
+      await this.show(start, [], omit, ctx)
     }
 
-    const selected = fresh ? undefined : start.find((p) => ctx.selectedId === p.id || ctx.selectedId?.startsWith(`${p.id}_`))
+    const selected = fresh ? undefined : pieceOf(ctx.selectedId, start)
     const messages: ChatMessage[] = [
       { role: 'system', content: DESIGN_SYSTEM },
       { role: 'user', content: `DESIGN is ${fresh ? from.title : 'the model on screen'}\n${JSON.stringify(start)}\n${selected ? `SELECTED: ${selected.id}\n` : ''}\nUser: ${text}` }
@@ -85,15 +90,21 @@ export class Designer {
         const added = new Set(reply.add.map((p) => p.id))
         const pieces = repair(changed, (id) => added.has(id))
         const same = JSON.stringify(pieces) === JSON.stringify(start)
-        if (pieces.length && (!same || fresh || (reply.size && wanted))) {
+        // The exact size the user said, when it is for the whole model. A request that also names a piece
+        // ("make the roof red and the house 200 mm wide") counts only if the AI read it the same way.
+        const agreed = stated && reply.size && Math.abs((reply.size[stated.axis] ?? NaN) - stated.mm) <= stated.mm * 0.02
+        const size = fresh ? wanted : (wanted && reply.size) || agreed ? stated : null
+        if (pieces.length && (!same || fresh || size)) {
           ctx.emit({ type: 'status', text: 'Building' })
-          const { left, dropped } = await this.show(pieces, fresh ? [] : [...overrides(before, start), ...extras], ctx)
-          const size = fresh ? wanted : wanted && reply.size ? wanted : null
-          if (size) await this.scaleTo(left, size, ctx)
+          // A hand edit survives, unless the AI was just asked to change that same piece.
+          const touched = new Set([...reply.change.map((c) => c.id), ...reply.remove, ...added])
+          const kept = fresh ? [] : overrides(before, start).filter((part) => !touched.has(pieceOf(part.id, start)?.id ?? part.id))
+          const { left, dropped } = await this.show(pieces, [...kept, ...extras], omit, ctx)
+          if (size) await this.scaleTo(left, size, extras, omit, ctx)
           return {
             reply: reply.reply.trim() || 'Done.',
             assumptions: [
-              ...(fresh && !wanted ? [`About ${Math.round(Math.max(...this.extent()))} mm overall`] : []),
+              ...(fresh && !wanted ? [`About ${Math.round(Math.max(...this.extent(left)))} mm overall`] : []),
               ...dropped.map((p) => `Left out ${p.id.replace(/_/g, ' ')}, which couldn't be built`)
             ]
           }
@@ -106,18 +117,23 @@ export class Designer {
     throw new AgentError("I couldn't work out that change, so nothing was changed. Try naming the piece, like “make the roof steeper”.")
   }
 
-  private extent(): [number, number, number] {
-    const all = this.session.built
+  /** Overall size of what the pieces made, leaving out parts the user added themselves. */
+  private extent(pieces: Piece[]): [number, number, number] {
+    const made = madeIds(pieces)
+    const all = this.session.built.filter((b) => made.has(b.id))
     return [0, 1, 2].map((k) => Math.max(...all.map((b) => b.bounds.max[k])) - Math.min(...all.map((b) => b.bounds.min[k]))) as [number, number, number]
   }
 
-  private async scaleTo(pieces: Piece[], { axis, mm }: { axis: Axis; mm: number }, ctx: Context) {
-    const factor = mm / this.extent()[AXES[axis]]
-    if (Number.isFinite(factor) && Math.abs(factor - 1) > 0.002) await this.show(pieces.map((p) => scale(p, factor)), [], ctx)
+  private async scaleTo(pieces: Piece[], { axis, mm }: { axis: Axis; mm: number }, keep: Part[], omit: Set<string>, ctx: Context) {
+    const factor = mm / this.extent(pieces)[AXES[axis]]
+    if (Number.isFinite(factor) && Math.abs(factor - 1) > 0.002) await this.show(scaleAll(pieces, factor), keep, omit, ctx)
   }
 
-  /** Builds the pieces. One that can't be built is left out rather than losing the whole model. */
-  private async show(pieces: Piece[], keep: Part[], ctx: Context): Promise<{ left: Piece[]; dropped: Piece[] }> {
+  /**
+   * Builds the pieces. One that can't be built is left out rather than losing the whole model.
+   * keep: parts to use instead of the generated ones with the same id, or as well (the user's own).
+   */
+  private async show(pieces: Piece[], keep: Part[], omit: Set<string>, ctx: Context): Promise<{ left: Piece[]; dropped: Piece[] }> {
     let left = pieces
     const dropped: Piece[] = []
     const drop = (p: Piece) => {
@@ -132,19 +148,27 @@ export class Designer {
       let bad: Piece | undefined
       for (const p of left) {
         try {
-          for (const part of toParts(p, left)) { parts.push(keep.find((k) => k.id === part.id) ?? part); owner.set(part.name, p) }
+          for (const part of toParts(p, left)) {
+            // An added piece named like another's sub-part ("front_door_leaf") can't share its id.
+            if (parts.some((q) => q.id === part.id)) throw new Error(`${part.id} is taken`)
+            parts.push(keep.find((k) => k.id === part.id) ?? part)
+            owner.set(part.name, p)
+          }
         } catch { bad = p; break }
       }
       if (!bad) {
         // Parts the user added themselves stay as they are.
-        parts.push(...keep.filter((k) => !parts.some((p) => p.id === k.id) && !left.some((p) => p.id === k.id) && !dropped.some((p) => p.id === k.id)))
+        parts.push(...keep.filter((k) => !parts.some((p) => p.id === k.id) && !pieceOf(k.id, [...left, ...dropped])))
+        parts = withoutDeleted(parts, omit)
+        const ours = (p: Part) => !keep.includes(p)
         try {
           await this.session.putDesign(parts, left)
-          // Wheels and feet hang below the body they're on. Lift everything so the lowest point is on the bed.
-          const low = Math.min(...this.session.built.map((b) => b.bounds.min[2]))
-          if (low < -0.01) {
+          // Wheels and feet hang below the body they're on. Lift the design so its lowest point is on the bed;
+          // what the user placed themselves, or already lifted last time, stays where it is.
+          const low = Math.min(...this.session.built.filter((b) => parts.some((p) => p.id === b.id && ours(p))).map((b) => b.bounds.min[2]))
+          if (Number.isFinite(low) && low < -0.01) {
             parts = parts.map((p) => {
-              if (p.placement.mode !== 'at') return p
+              if (p.placement.mode !== 'at' || !ours(p)) return p
               const up = ([x, y, z]: [number, number, number]): [number, number, number] => [x, y, Math.round((z - low) * 1000) / 1000]
               return { ...p, placement: { ...p.placement, position: up(p.placement.position), ...(p.placement.also ? { also: p.placement.also.map(up) } : {}) } }
             })
@@ -188,8 +212,27 @@ export function wholeScale(text: string, toSize: number | null): number | null {
   return null
 }
 
-/** "Make me a castle" replaces the house on screen; "make a door in the castle" doesn't. */
-const replaces = (text: string) => !/\b(it|this|that|the|add|another|also|more)\b/i.test(text)
+/** Words that change what's there rather than ask for something new. */
+const CHANGING = /\b(bigger|larger|smaller|taller|shorter|longer|wider|narrower|thicker|thinner|deeper|shallower|higher|lower|steeper|flatter|darker|lighter|brighter|colou?r|paint|remove|delete|move|turn|rotate|resize)\b/i
+
+/**
+ * "Make me a castle" replaces the house on screen. "Make a door in the castle", "make towers taller"
+ * and "make bed longer" don't: they name a piece that is there, or ask for a change.
+ */
+export const replaces = (text: string, pieces: Piece[]) =>
+  !/\b(it|this|that|the|add|another|also|more)\b/i.test(text) && !CHANGING.test(text) && !mentionsPiece(subject(text), pieces)
+
+const GENERIC = new Set(['front', 'back', 'left', 'right', 'top', 'bottom', 'side', 'small', 'big', 'main', 'upper', 'lower', 'middle', 'outer', 'inner', 'more', 'other'])
+const forms = (word: string) => [word, word.replace(/s$/, ''), word.replace(/es$/, '')]
+
+/** Does the text name one of the pieces, like "door" for front_door or "tower" for towers? */
+export function mentionsPiece(text: string, pieces: Piece[]): boolean {
+  const said = new Set((text.toLowerCase().match(/[a-z]+/g) ?? []).flatMap(forms))
+  return pieces.some((p) => p.id.split('_').some((w) => w.length >= 3 && !GENERIC.has(w) && forms(w).some((f) => said.has(f))))
+}
+
+/** The thing asked for, without the details that follow it: "a house 120 mm wide" of "... with a 30 mm wide door". */
+const mainClause = (text: string) => text.replace(/\b(with|having|plus|next to|beside|and an?)\b.*/is, '')
 
 /** "120 mm wide", "8 inches tall". Anything else about size is up to the AI. */
 export function statedSize(text: string): { axis: Axis; mm: number } | null {
@@ -203,12 +246,39 @@ export function statedSize(text: string): { axis: Axis; mm: number } | null {
 
 export function scale(p: Piece, k: number): Piece {
   const s = (n: number) => Math.round(n * k * 100) / 100
-  const ground = p.on === 'ground' && !(p.at.length === 1 && p.at[0][0] === 50 && p.at[0][1] === 50)
   return {
     ...p, wide: Math.max(0.4, s(p.wide)), deep: Math.max(0.4, s(p.deep)), tall: Math.max(0.4, s(p.tall)),
     ...(p.round !== undefined ? { round: s(p.round) } : {}), ...(p.hollow !== undefined ? { hollow: s(p.hollow) } : {}), ...(p.sink !== undefined ? { sink: s(p.sink) } : {}),
-    ...(ground ? { at: p.at.map(([a, b]) => [s(a), s(b)] as [number, number]) } : {})
+    // On the ground "at" is millimetres, except [50, 50], which means the middle.
+    ...(p.on === 'ground' ? { at: p.at.map(([a, b]) => (a === 50 && b === 50 ? [a, b] : [s(a), s(b)]) as [number, number]) } : {})
   }
+}
+
+/** The largest factor every piece can be scaled by and still be a valid piece. */
+export function largestScale(pieces: Piece[]): number {
+  return Math.min(...pieces.flatMap((p) => [
+    LIMITS.mm / Math.max(p.wide, p.deep, p.tall),
+    ...(p.round ? [LIMITS.round / p.round] : []), ...(p.hollow ? [LIMITS.hollow / p.hollow] : []), ...(p.sink ? [LIMITS.sink / Math.abs(p.sink)] : [])
+  ]))
+}
+
+function scaleAll(pieces: Piece[], factor: number): Piece[] {
+  if (factor > largestScale(pieces) + 1e-9) {
+    throw new AgentError(`That would make the model ${Math.round(factor * 10) / 10} times bigger, and its largest pieces can't go past ${LIMITS.mm / 1000} m. Nothing was changed.`)
+  }
+  return pieces.map((p) => scale(p, factor))
+}
+
+/** The piece a part was made from: the same id, or the id plus one of its sub-part names. */
+export function pieceOf(partId: string | null | undefined, pieces: Piece[]): Piece | undefined {
+  if (!partId) return undefined
+  return pieces.find((p) => p.id === partId) ?? pieces.find((p) => SUB_PARTS.some((s) => partId === `${p.id}_${s}`))
+}
+
+function madeIds(pieces: Piece[]): Set<string> {
+  return new Set(pieces.flatMap((p) => {
+    try { return toParts(p, pieces).map((part) => part.id) } catch { return [] }
+  }))
 }
 
 /** The pieces on screen, without any whose parts the user has deleted. */
@@ -220,10 +290,27 @@ function current(doc: CadDocument): Piece[] {
   })
 }
 
+/** Sub-parts of pieces still on screen that the user deleted by hand. */
+function deletedSubParts(doc: CadDocument, pieces: Piece[]): Set<string> {
+  const there = new Set(doc.parts.map((p) => p.id))
+  return new Set([...madeIds(pieces)].filter((id) => !there.has(id)))
+}
+
+/** Leaves out the given parts, and whatever is attached to them. */
+function withoutDeleted(parts: Part[], omit: Set<string>): Part[] {
+  if (!omit.size) return parts
+  const gone = new Set(omit)
+  for (let size = -1; size !== gone.size;) {
+    size = gone.size
+    for (const p of parts) if (p.placement.mode === 'face' && gone.has(p.placement.target)) gone.add(p.id)
+  }
+  return parts.filter((p) => !gone.has(p.id))
+}
+
 /** Parts on screen that didn't come from the design. */
-function added(doc: CadDocument, pieces: Piece[]): Part[] {
-  const made = new Set(pieces.flatMap((p) => toParts(p, pieces)).map((p) => p.id))
-  return doc.parts.filter((p) => !made.has(p.id) && !(doc.design ?? []).some((d) => p.id === d.id || p.id.startsWith(`${d.id}_`)))
+function added(doc: CadDocument): Part[] {
+  const ids = (doc.design ?? []).map((d) => String(d.id))
+  return doc.parts.filter((p) => !ids.some((d) => p.id === d || SUB_PARTS.some((s) => p.id === `${d}_${s}`)))
 }
 
 /** Parts the user has edited by hand since, which should survive the AI's next change. */
