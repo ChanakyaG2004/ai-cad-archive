@@ -21,8 +21,14 @@ const replySchema = z.object({
   reply: z.string()
 })
 const FORMAT = { ...(grammarSchema(jsonSchema(replySchema)) as object), required: ['plan', 'change', 'remove', 'add', 'reply'] }
-const CLOSEST_SYSTEM = `You sort requests for 3D models. Answer with JSON {"closest": ...}. Pick the model in the list whose shape and parts are most like what the user asks for. If they ask for a plain mechanical part or a simple shape, or nothing is even loosely similar, answer "none".
-${EXAMPLES.map((e) => e.title).join('\n')}`
+/**
+ * Picks the example to start from when the request names none of them. Titles alone weren't enough:
+ * "a kangaroo" came back "none", though the dog is a fine start, so each example lists what it is used for.
+ */
+export const CLOSEST_SYSTEM = `You choose the starting point for a 3D model. Answer with JSON {"closest": ...}.
+Any creature, character, vehicle, building, piece of furniture or toy has a good starting point below: the model with the most similar body plan, even if it is a different kind of thing. A four-legged or long-bodied animal starts from the dog, anything that flies from a plane, a figure from the robot or the snowman.
+Answer "none" only for a plain functional part (bracket, holder, organizer, box, plate, hook, mount, case for a device) or a simple shape.
+${EXAMPLES.map((e) => `${e.title}: ${e.words.slice(0, 12).join(', ')}`).join('\n')}`
 
 type Axis = 'wide' | 'deep' | 'tall'
 const AXES: Record<Axis, 0 | 1 | 2> = { wide: 0, deep: 1, tall: 2 }
