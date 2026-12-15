@@ -237,6 +237,10 @@ function drill(solid: Shape3D, f: Extract<Feature, { type: 'hole' }>): Shape3D {
     throw new BuildError(`the hole breaks out of the edge; its centre must stay within ${room[0]} mm (u) and ${room[1]} mm (v) of the middle of the face. For an open notch use a cut`)
   }
 
+  // Spacing smaller than the hole makes copies that run into each other: never what was meant.
+  if (grid && ((grid.nx > 1 && Math.abs(grid.dx) < f.d) || (grid.ny > 1 && Math.abs(grid.dy) < f.d))) {
+    throw new BuildError(`the copies are closer together than the hole is wide, so they overlap (nx ${grid.nx} with dx ${grid.dx}, ny ${grid.ny} with dy ${grid.dy}). nx copies are spaced dx apart along u, ny copies dy apart along v`)
+  }
   const depth = f.depth === 'through' ? extent + over : f.depth
   solid = subtract(solid, copies(cylinder(f.d, depth), f.repeat, u, v), 'hole')
   if (f.counterbore) {

@@ -230,6 +230,38 @@ export function restingPlace(part: Part, floating: BuiltPart, built: BuiltPart[]
   }
 }
 
+const BREAKS_OUT = /^(.+): feature (\d+) \(hole\) failed: the hole breaks out of the edge; its centre must stay within (-?[\d.]+) mm \(u\) and (-?[\d.]+) mm \(v\)/
+
+/**
+ * Holes "near each corner" that the model put right on the edge of the face. The kernel's message says
+ * how far from the middle a hole may be, which gives the size of the face; the hole moves in to a
+ * sensible distance from the edge. A hole that simply doesn't fit is left for the model to rethink.
+ */
+export function insetHole(parts: Part[], message: string): { parts: Part[]; note: string } | null {
+  const m = message.match(BREAKS_OUT)
+  const part = m && parts.find((p) => p.name === m[1])
+  const index = m ? Number(m[2]) - 1 : -1
+  const f = part?.features[index]
+  if (!m || !part || f?.type !== 'hole' || f.repeat) return null
+  let inset = 0
+  const fix = (value: number, room: number): number | null => {
+    const half = room + f.d / 2
+    if (Math.abs(value) <= room + 1e-6) return value
+    // Only holes aimed at the edge itself; one that is too big for the face can't be moved to fit.
+    if (Math.abs(value) < half - f.d) return null
+    inset = Math.min(10, Math.max(f.d, half / 4))
+    return inset < half ? clean(Math.sign(value) * (half - inset)) : null
+  }
+  const u = fix(f.u, Number(m[3]))
+  const v = fix(f.v, Number(m[4]))
+  if (u === null || v === null || (u === f.u && v === f.v)) return null
+  const features = part.features.map((g, i) => (i === index ? { ...f, u, v } : g))
+  return {
+    parts: parts.map((p) => (p === part ? { ...part, features } : p)),
+    note: `${part.name}: holes moved in from the edge so they don't break out`
+  }
+}
+
 /** Matches the button in the window, and what people say instead of pressing it. */
 const YOU_DECIDE = /^\s*(you (decide|choose|pick)|whatever|anything|surprise me|i don'?t (care|mind|know))\b/i
 
@@ -422,7 +454,19 @@ export class LocalAgent {
     try {
       if (parts.length) {
         ctx.emit({ type: 'status', text: 'Building' })
-        await this.session.putParts(parts, false)
+        let attempt = parts
+        for (let n = 0; ; n++) {
+          try {
+            await this.session.putParts(attempt, false)
+            break
+          } catch (e) {
+            // A hole meant to be near a corner, put on the edge: move it in rather than ask again.
+            const fixed = n < 12 ? insetHole(attempt, e instanceof Error ? e.message : '') : null
+            if (!fixed) throw e
+            attempt = fixed.parts
+            if (!assumptions.includes(fixed.note)) assumptions.push(fixed.note)
+          }
+        }
       }
       const newlyFloating = () => floatingParts(this.session.built).filter((b) => parts.some((p) => p.id === b.id) && !alreadyFloating.has(b.id))
       if (newlyFloating().length && !/\b(float\w*|above|gap|apart|raise\w*|lift\w*|up)\b/i.test(text)) {

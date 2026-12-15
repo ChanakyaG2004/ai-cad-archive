@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { build, exportModel } from '../src/main/kernel/build'
 import { listModels, pullModel, sameModel } from '../src/main/ollama'
-import { droppedUnit, LocalAgent, repeatsAPart, restoreExact, salvage, SYSTEM } from '../src/main/local-agent'
+import { droppedUnit, insetHole, LocalAgent, repeatsAPart, restoreExact, salvage, SYSTEM } from '../src/main/local-agent'
+import { partSchema } from '../src/shared/schema'
 import { Session } from '../src/main/session'
 import type { ChatEvent } from '../src/shared/types'
 // @ts-expect-error plain JS helper shared with the end-to-end test
@@ -195,4 +196,21 @@ it('rests a part placed above another onto it, instead of asking again', async (
   expect(top.bounds.min).toEqual([30 - 152.4, -304.8, 20])
   expect(session.doc.parts[0].placement).toMatchObject({ mode: 'against', target: 'bottom', side: 'top', offset: [30, 0, 0] })
   expect(events).toContainEqual({ type: 'assumptions', items: ['Top bar rests on Bottom bar'] })
+})
+
+it('moves holes put on the edge of a face in from it, instead of asking again', async () => {
+  // What qwen3.5 really sent for "a plate 80 by 40 and 5 thick with an M3 clearance hole near each corner".
+  const hole = (u: number, v: number) => ({ type: 'hole', face: 'top', u, v, d: 3.4, depth: 'through' })
+  stub.replies.push({ parts: [{ id: 'plate', name: 'Plate', base: { kind: 'box', x: 80, y: 40, z: 5 }, features: [hole(-35, -20), hole(35, -20), hole(-35, 20), hole(35, 20)] }], reply: 'Done.' })
+  await ask('A plate 80 by 40 and 5 thick with an M3 clearance hole near each corner')
+  expect(stub.requests).toHaveLength(1)
+  expect(session.doc.parts[0].features.map((f: any) => [f.u, f.v])).toEqual([[-35, -15], [35, -15], [-35, 15], [35, 15]])
+  expect(session.built[0].volume).toBeCloseTo(16000 - 4 * Math.PI * 1.7 ** 2 * 5, 3)
+  expect(events).toContainEqual({ type: 'assumptions', items: ["Plate: holes moved in from the edge so they don't break out"] })
+})
+
+it('leaves a hole that is too big for its face to the model', () => {
+  const plate = partSchema.parse({ id: 'p', name: 'P', base: { kind: 'box', x: 10, y: 10, z: 5 }, features: [{ type: 'hole', face: 'top', u: 1, d: 9 }] })
+  expect(insetHole([plate], 'P: feature 1 (hole) failed: the hole breaks out of the edge; its centre must stay within 0.5 mm (u) and 0.5 mm (v) of the middle')).toBeNull()
+  expect(insetHole([plate], 'P: feature 1 (fillet) failed: whatever')).toBeNull()
 })

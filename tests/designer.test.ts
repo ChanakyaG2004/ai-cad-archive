@@ -41,7 +41,7 @@ it.each([
   ['I want a police car with a siren', 'car'], ['a truck with a tree in the back', 'truck'], ['two cats', 'dog'], ['a clock tower', 'windmill'], ['design a space shuttle', 'rocket']
 ])('%s starts from the %s', (text, first) => expect(exampleFor(text)?.words[0]).toBe(first))
 
-it.each(['a 60 mm square box open on top', 'make a washer', 'an L bracket with two holes', 'a box for my house keys', '25 mm cube with a hole', 'make it taller', 'a plate 80 by 40 with a hole near each corner'])(
+it.each(['a 60 mm square box open on top', 'make a washer', 'an L bracket with two holes', 'a box for my house keys', '25 mm cube with a hole', 'make it taller', 'a plate 80 by 40 with a hole near each corner', 'a shelf 200 mm long and 80 mm deep'])(
   '%s is a plain part', (text) => { expect(exampleFor(text)).toBeNull(); expect(mightBeAThing(text)).toBe(false) })
 it('asks for the closest example to something unknown', () => expect(mightBeAThing('make a hamburger')).toBe(true))
 

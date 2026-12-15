@@ -1,7 +1,7 @@
 import { EXAMPLES, type Example } from './examples'
 
 /** Plain engineering parts. These are built to exact sizes, not adapted from a model. */
-const PLAIN = /\b(box|cube|block|cylinder|tube|pipe|ring|washer|disc|disk|plate|sheet|bar|rod|cone|sphere|ball|bracket|angle|channel|spacer|standoff|flange|hook|knob|tray|bin|cup|lid|cap|peg|pin|wedge|ramp|hexagon|prism|nut|bolt|screw|adapter|clip|clamp|mount|hinge|gear|holder|stand|coaster|handle|shelf bracket|plinth|post|circle|square|rectangle|triangle|hole)s?\b/i
+const PLAIN = /\b(box|cube|block|cylinder|tube|pipe|ring|washer|disc|disk|plate|sheet|bar|rod|cone|sphere|ball|bracket|angle|channel|spacer|standoff|flange|hook|knob|tray|bin|cup|lid|cap|peg|pin|wedge|ramp|hexagon|prism|nut|bolt|screw|adapter|clip|clamp|mount|hinge|gear|holder|stand|coaster|handle|shelf|rack|plinth|post|circle|square|rectangle|triangle|hole)s?\b/i
 /** Words that start a new thing rather than change the one on screen. */
 export const NEW_THING = /\b(make|build|create|design|model|draw|generate|give|want|need|like|print)\b(?!\s+(it|this|that|the|them|these|its)\b)|^\s*an?\b/i
 

@@ -338,7 +338,8 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: 'a bookshelf full of books, 100 mm wide',
-    words: ['bookshelf', 'bookcase', 'shelf', 'shelves', 'library', 'rack', 'pantry'],
+    // Not "shelf" or "rack": on their own those are plain boards and frames, made to exact sizes.
+    words: ['bookshelf', 'bookcase', 'shelves', 'library', 'pantry'],
     plan: '100 wide, 28 deep, 130 tall. Back panel, two sides, a base, four shelves and a top with an overhang. Rows of books of different heights and colors on each shelf, a plant and a box.',
     pieces: [
       { id: 'base', shape: 'box', wide: 100, deep: 28, tall: 8, on: 'ground', at: [[0, 0]], color: 'brown' },
