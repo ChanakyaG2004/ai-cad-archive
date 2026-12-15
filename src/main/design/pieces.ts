@@ -73,7 +73,9 @@ function shapes(p: Piece): Built[] {
   switch (p.shape) {
     case 'box': {
       const features: unknown[] = []
-      const round = Math.min(p.round ?? 0, (Math.min(x, y) / 2) * 0.95)
+      // Round every edge when there's height for it, otherwise just the upright ones.
+      const chunky = !p.hollow && z_ >= Math.min(x, y) * 0.4
+      const round = Math.min(p.round ?? 0, chunky ? Math.min(x, y, z_) * 0.45 : (Math.min(x, y) / 2) * 0.95)
       if (p.lines && Math.min(x, y, z_) >= 6) {
         // Boards: a slightly smaller core with full-size planks around it.
         const size = p.lines === 'across' ? z_ : x
@@ -91,8 +93,7 @@ function shapes(p: Piece): Built[] {
           cut(box(0.6, gap, z_ + 2), [x / 2 - 0.29, 0, -1], { kind: 'grid', nx: 1, ny: deepCount - 1, dx: 0, dy: r2(y / deepCount) })
         ] }]
       }
-      // Round every edge when there's room for it, otherwise just the upright ones.
-      if (round >= 0.3) features.push({ type: 'fillet', radius: r2(round), edges: !p.hollow && round <= z_ * 0.45 ? 'all' : 'vertical' })
+      if (round >= 0.3) features.push({ type: 'fillet', radius: r2(round), edges: chunky || (!p.hollow && round <= z_ * 0.45) ? 'all' : 'vertical' })
       if (p.hollow && p.hollow * 2 < Math.min(x, y)) features.push({ type: 'shell', thickness: Math.max(0.8, p.hollow), open: 'top' })
       return [{ base: box(x, y, z_), features }]
     }

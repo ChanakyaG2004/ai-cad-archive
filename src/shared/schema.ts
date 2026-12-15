@@ -140,7 +140,9 @@ export const partSchema = z.object({
 export const documentSchema = z.object({
   format: z.literal('ai-cad'),
   version: z.literal(1),
-  parts: z.array(partSchema).max(300)
+  parts: z.array(partSchema).max(300),
+  /** How a detailed model was described, so it can be changed the same way. See main/design/pieces.ts. */
+  design: z.array(z.record(z.string(), z.unknown())).max(300).optional()
 })
 
 export type Vec3 = [number, number, number]

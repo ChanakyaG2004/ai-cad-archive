@@ -19,7 +19,7 @@ export interface Example {
 export const EXAMPLES: Example[] = [
   {
     title: 'a two-storey house, 120 mm wide',
-    words: ['house', 'home', 'cottage', 'farmhouse', 'cabin', 'villa', 'mansion', 'bungalow', 'barn', 'shed', 'shop', 'store', 'inn', 'school', 'building', 'hut', 'garage', 'birdhouse', 'dollhouse'],
+    words: ['house', 'tree house', 'bird house', 'dog house', 'doll house', 'home', 'cottage', 'farmhouse', 'cabin', 'villa', 'mansion', 'bungalow', 'barn', 'shed', 'shop', 'store', 'inn', 'school', 'building', 'hut', 'garage', 'birdhouse', 'dollhouse'],
     plan: 'Plinth 124 x 82. Walls 112 x 64 x 60 with siding. Wide shingled roof. Porch with posts and its own gable in front of the door, steps up to it. Two dormers and a chimney on the roof. Windows on both floors of all four sides.',
     pieces: [
       { id: 'plinth', shape: 'box', wide: 120, deep: 72, tall: 4, on: 'ground', at: [[0, 0]], color: 'gray' },
@@ -69,7 +69,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: 'a pickup truck, 130 mm long',
-    words: ['truck', 'pickup', 'lorry', 'jeep', 'van', 'tractor', 'bus', 'ambulance', 'trailer', 'camper', 'vehicle', 'suv', 'fire'],
+    words: ['truck', 'pickup', 'lorry', 'jeep', 'van', 'tractor', 'bus', 'ambulance', 'trailer', 'camper', 'vehicle', 'suv'],
     plan: '130 long, 50 deep, nose to the right. Low body along the whole length, hood at the right, cab in the middle with a sloping roof block, open bed with side walls at the left. Four big wheels, bumpers, lights, grille, door lines, mirrors.',
     pieces: [
       { id: 'body', shape: 'box', wide: 126, deep: 48, tall: 16, on: 'ground', at: [[0, 0]], color: 'red', round: 2.5 },
@@ -113,7 +113,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: 'a small propeller plane, 120 mm long',
-    words: ['plane', 'airplane', 'aeroplane', 'aircraft', 'jet', 'fighter', 'glider', 'biplane', 'drone', 'helicopter', 'airliner'],
+    words: ['plane', 'airplane', 'aeroplane', 'aircraft', 'fighter', 'glider', 'biplane', 'drone', 'helicopter'],
     plan: '120 long, wings 140 across, nose to the right. Round fuselage lying left to right with a rounded nose and a tail cone. Wings on both flanks near the middle, small tailplane and fin at the left end, propeller on the nose, canopy on top, wheels below.',
     pieces: [
       { id: 'fuselage', shape: 'bar', wide: 70, deep: 24, tall: 24, on: 'ground', at: [[0, 0]], color: 'red' },
@@ -131,7 +131,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: 'a sailing boat, 130 mm long',
-    words: ['boat', 'sailboat', 'ship', 'yacht', 'pirate', 'ferry', 'tugboat', 'submarine', 'canoe', 'vessel', 'warship', 'galleon', 'cruise'],
+    words: ['boat', 'sailboat', 'yacht', 'ferry', 'tugboat', 'submarine', 'canoe', 'vessel', 'cruise'],
     plan: '130 long, bow to the right. Hull that is wider at the deck than at the keel with a pointed bow, wooden deck with a cabin, tall mast with a boom and two sails, railings, rudder.',
     pieces: [
       { id: 'hull', shape: 'taper', wide: 78, deep: 26, tall: 20, on: 'ground', at: [[-12, 0]], color: 'white', top: 120 },
@@ -152,7 +152,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: 'a space rocket, 160 mm tall',
-    words: ['rocket', 'spaceship', 'spacecraft', 'shuttle', 'missile', 'space', 'ufo', 'satellite', 'lander'],
+    words: ['rocket', 'space ship', 'space shuttle', 'spaceship', 'spacecraft', 'shuttle', 'ufo', 'satellite', 'lander'],
     plan: '160 tall, body 34 across. Engine bell at the bottom, striped round body, narrowing nose with a tip. Four fins around the base, two side boosters, round windows and a hatch.',
     pieces: [
       { id: 'pad', shape: 'cylinder', wide: 74, deep: 74, tall: 3, on: 'ground', at: [[0, 0]], color: 'dark_gray' },
@@ -216,7 +216,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: 'a writing desk with drawers, 140 mm wide',
-    words: ['desk', 'table', 'dresser', 'cabinet', 'bookshelf', 'shelf', 'wardrobe', 'nightstand', 'cupboard', 'furniture', 'bench', 'piano', 'kitchen', 'stove', 'workbench', 'bookcase', 'chest', 'tv'],
+    words: ['desk', 'table', 'dresser', 'cabinet', 'wardrobe', 'nightstand', 'cupboard', 'furniture', 'bench', 'piano', 'kitchen', 'stove', 'workbench', 'chest', 'tv'],
     plan: '140 wide, 62 deep, 78 tall. Two drawer pedestals on feet, wide top with an overhang, modesty panel at the back, drawers with fronts and knobs, raised shelf with books at the back of the top.',
     pieces: [
       { id: 'pedestals', shape: 'box', wide: 38, deep: 54, tall: 62, on: 'ground', at: [[-47, 0], [47, 0]], color: 'brown' },
@@ -255,7 +255,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: 'an old windmill, 150 mm tall',
-    words: ['windmill', 'mill', 'lighthouse', 'tower', 'silo', 'watchtower', 'turret', 'minaret', 'pagoda', 'water', 'clock', 'chimney', 'well'],
+    words: ['windmill', 'mill', 'tower', 'silo', 'watchtower', 'turret', 'minaret', 'pagoda', 'water tower', 'clock tower'],
     plan: '150 tall. Grassy base, tapering round stone tower, wooden balcony with posts, cap with a dome, four lattice sails in a cross on the front, door with steps, windows up the tower.',
     pieces: [
       { id: 'hill', shape: 'cone', wide: 96, deep: 96, tall: 8, on: 'ground', at: [[0, 0]], color: 'green', top: 80 },
@@ -276,7 +276,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: 'an electronics case with a lid, 90 mm wide',
-    words: ['case', 'enclosure', 'box', 'housing', 'radio', 'speaker', 'camera', 'console', 'computer', 'phone', 'printer', 'machine', 'device', 'controller', 'organizer', 'holder', 'stand', 'arcade', 'toolbox', 'gameboy', 'microwave', 'raspberry'],
+    words: ['electronics case', 'enclosure', 'electronics box', 'computer case', 'radio', 'speaker', 'camera', 'console', 'computer', 'phone', 'printer', 'arcade machine', 'controller', 'arcade', 'toolbox', 'gameboy', 'microwave', 'raspberry'],
     plan: '90 x 60 x 30. Rounded hollow body on rubber feet, lid with a raised edge and vent slots, recessed screen and buttons on the front, knob, cable openings at the back, screw posts at the corners.',
     pieces: [
       { id: 'body', shape: 'box', wide: 90, deep: 60, tall: 26, on: 'ground', at: [[0, 0]], color: 'dark_gray', round: 5, hollow: 2.4 },
@@ -295,7 +295,7 @@ export const EXAMPLES: Example[] = [
   },
   {
     title: 'a skyscraper, 180 mm tall',
-    words: ['skyscraper', 'office', 'apartment', 'hotel', 'hospital', 'factory', 'city', 'modern', 'temple', 'museum', 'bank', 'stadium', 'library', 'station'],
+    words: ['skyscraper', 'office', 'apartment', 'hotel', 'hospital', 'factory', 'city', 'modern', 'museum', 'bank', 'stadium', 'library', 'station'],
     plan: '180 tall. Paved base, entrance hall with columns, tall main shaft with rows of windows, two setbacks each smaller than the one below, roof equipment and a spire.',
     pieces: [
       { id: 'plaza', shape: 'box', wide: 90, deep: 80, tall: 3, on: 'ground', at: [[0, 0]], color: 'gray' },
@@ -311,6 +311,194 @@ export const EXAMPLES: Example[] = [
       { id: 'upper_ledge', shape: 'box', wide: 46, deep: 40, tall: 2.5, on: 'upper', color: 'white' },
       { id: 'crown', shape: 'taper', wide: 30, deep: 26, tall: 16, on: 'upper_ledge', color: 'dark_gray', top: 45 },
       { id: 'spire', shape: 'cone', wide: 5, deep: 5, tall: 34, on: 'crown', color: 'gray', top: 25 }
+    ]
+  },
+  {
+    title: 'a lighthouse, 160 mm tall',
+    words: ['lighthouse', 'beacon'],
+    plan: '160 tall. Rocky base, tapering round tower with red and white bands, gallery with a railing, glass lantern room with a light, red cap, door and small windows, keeper\'s cottage beside it.',
+    pieces: [
+      { id: 'rock', shape: 'taper', wide: 112, deep: 80, tall: 10, on: 'ground', at: [[0, 0]], color: 'dark_gray', top: 92 },
+      { id: 'band_1', shape: 'cone', wide: 44, deep: 44, tall: 22, on: 'rock', at: [[12, 50]], color: 'white', top: 92 },
+      { id: 'band_2', shape: 'cone', wide: 40.5, deep: 40.5, tall: 22, on: 'band_1', color: 'red', top: 92 },
+      { id: 'band_3', shape: 'cone', wide: 37.2, deep: 37.2, tall: 22, on: 'band_2', color: 'white', top: 92 },
+      { id: 'band_4', shape: 'cone', wide: 34.2, deep: 34.2, tall: 22, on: 'band_3', color: 'red', top: 92 },
+      { id: 'gallery', shape: 'cylinder', wide: 44, deep: 44, tall: 3, on: 'band_4', color: 'black' },
+      { id: 'gallery_posts', shape: 'cylinder', wide: 1.6, deep: 1.6, tall: 8, on: 'gallery', at: [[50, 1], [84, 16], [99, 50], [84, 84], [50, 99], [16, 84], [1, 50], [16, 16]], color: 'black' },
+      { id: 'lantern_room', shape: 'cylinder', wide: 24, deep: 24, tall: 18, on: 'gallery', color: 'light_blue' },
+      { id: 'lantern_bars', shape: 'box', wide: 1.5, deep: 1.5, tall: 18, on: 'lantern_room', sides: ['front', 'back', 'left', 'right'], color: 'black' },
+      { id: 'cap', shape: 'cone', wide: 32, deep: 32, tall: 14, on: 'lantern_room', color: 'red', top: 12 },
+      { id: 'cap_ball', shape: 'ball', wide: 5, deep: 5, tall: 5, on: 'cap', color: 'yellow' },
+      { id: 'door', shape: 'door', wide: 11, deep: 4, tall: 18, on: 'band_1', sides: ['front'], at: [[50, 0]], color: 'blue', color2: 'white' },
+      { id: 'windows', shape: 'window', wide: 7, deep: 3, tall: 9, on: 'band_3', sides: ['front', 'left'], color: 'white' },
+      { id: 'cottage', shape: 'box', wide: 34, deep: 26, tall: 18, on: 'rock', at: [[90, 50]], color: 'cream', lines: 'across' },
+      { id: 'cottage_roof', shape: 'roof', wide: 39, deep: 33, tall: 14, on: 'cottage', color: 'red' },
+      { id: 'cottage_windows', shape: 'window', wide: 8, deep: 2, tall: 8, on: 'cottage', sides: ['front', 'back', 'right'], at: [[50, 50]], color: 'white' }
+    ]
+  },
+  {
+    title: 'a bookshelf full of books, 100 mm wide',
+    words: ['bookshelf', 'bookcase', 'shelf', 'shelves', 'library', 'rack', 'pantry'],
+    plan: '100 wide, 28 deep, 130 tall. Back panel, two sides, a base, four shelves and a top with an overhang. Rows of books of different heights and colors on each shelf, a plant and a box.',
+    pieces: [
+      { id: 'base', shape: 'box', wide: 100, deep: 28, tall: 8, on: 'ground', at: [[0, 0]], color: 'brown' },
+      { id: 'sides', shape: 'box', wide: 4, deep: 28, tall: 118, on: 'base', at: [[0, 50], [100, 50]], color: 'brown' },
+      { id: 'back', shape: 'box', wide: 92, deep: 2, tall: 118, on: 'base', at: [[50, 100]], color: 'tan' },
+      { id: 'shelves', shape: 'box', wide: 92, deep: 24, tall: 2.5, on: 'back', sides: ['front'], at: [[50, 25], [50, 50], [50, 75]], color: 'brown' },
+      { id: 'top', shape: 'box', wide: 108, deep: 33, tall: 5, on: 'base', color: 'brown', round: 1.5, sink: -118 },
+      { id: 'red_books', shape: 'box', wide: 7, deep: 17, tall: 22, on: 'shelves', at: [[4, 60], [30, 60], [66, 60]], color: 'red' },
+      { id: 'blue_books', shape: 'box', wide: 6, deep: 17, tall: 19, on: 'shelves', at: [[12, 60], [38, 60], [58, 60]], color: 'blue' },
+      { id: 'green_books', shape: 'box', wide: 8, deep: 17, tall: 24, on: 'shelves', at: [[20.5, 60], [48, 60], [75, 60]], color: 'dark_green' },
+      { id: 'yellow_books', shape: 'box', wide: 5, deep: 17, tall: 20, on: 'shelves', at: [[84, 60], [90, 60]], color: 'yellow' },
+      { id: 'bottom_books', shape: 'box', wide: 9, deep: 17, tall: 24, on: 'base', at: [[7, 50], [17.5, 50], [28, 50], [38.5, 50]], color: 'orange' },
+      { id: 'storage_box', shape: 'box', wide: 32, deep: 20, tall: 17, on: 'base', at: [[90, 50]], color: 'cream', round: 2 },
+      { id: 'box_handle', shape: 'bar', wide: 12, deep: 2.5, tall: 2.5, on: 'storage_box', sides: ['front'], at: [[50, 65]], color: 'brown' }
+    ]
+  },
+  {
+    title: 'a snowman with a top hat, 110 mm tall',
+    words: ['snowman', 'person', 'man', 'woman', 'boy', 'girl', 'king', 'queen', 'santa', 'gnome', 'penguin', 'owl', 'chicken', 'bird', 'duck', 'doll', 'figure', 'figurine', 'wizard', 'knight', 'soldier', 'teddy', 'character', 'statue'],
+    plan: '110 tall. Three stacked round balls, large to small. Coal eyes, carrot nose and buttons on the front, scarf round the neck with a hanging end, stick arms at both sides, black top hat with a red band.',
+    pieces: [
+      { id: 'snow', shape: 'cylinder', wide: 70, deep: 70, tall: 3, on: 'ground', at: [[0, 0]], color: 'light_blue' },
+      { id: 'body', shape: 'ball', wide: 50, deep: 50, tall: 50, on: 'snow', color: 'white', sink: 6 },
+      { id: 'chest', shape: 'ball', wide: 38, deep: 38, tall: 38, on: 'body', color: 'white', sink: 8 },
+      { id: 'head', shape: 'ball', wide: 29, deep: 29, tall: 29, on: 'chest', color: 'white', sink: 5 },
+      { id: 'scarf', shape: 'cylinder', wide: 27, deep: 27, tall: 5.5, on: 'chest', color: 'red', sink: 4.5 },
+      { id: 'scarf_end', shape: 'box', wide: 7, deep: 3, tall: 18, on: 'chest', sides: ['front'], at: [[72, 70]], color: 'red', sink: 0 },
+      { id: 'eyes', shape: 'ball', wide: 4.5, deep: 4.5, tall: 4.5, on: 'head', sides: ['front'], at: [[32, 64], [68, 64]], color: 'black', sink: 1 },
+      { id: 'nose', shape: 'spike', wide: 5, deep: 15, tall: 5, on: 'head', sides: ['front'], at: [[50, 48]], color: 'orange' },
+      { id: 'mouth', shape: 'ball', wide: 2.4, deep: 2.4, tall: 2.4, on: 'head', sides: ['front'], at: [[34, 30], [42, 25], [50, 23], [58, 25], [66, 30]], color: 'black', sink: 0.8 },
+      { id: 'buttons', shape: 'ball', wide: 4.5, deep: 4.5, tall: 4.5, on: 'chest', sides: ['front'], at: [[50, 25], [50, 50], [50, 74]], color: 'black', sink: 1 },
+      { id: 'arms', shape: 'spike', wide: 3.5, deep: 30, tall: 3.5, on: 'chest', sides: ['left', 'right'], at: [[50, 64]], color: 'brown', top: 60, sink: 2 },
+      { id: 'hat_brim', shape: 'cylinder', wide: 33, deep: 33, tall: 2.5, on: 'head', color: 'black', sink: 5 },
+      { id: 'hat_band', shape: 'cylinder', wide: 22.6, deep: 22.6, tall: 5, on: 'hat_brim', color: 'red' },
+      { id: 'hat', shape: 'cylinder', wide: 22, deep: 22, tall: 20, on: 'hat_brim', color: 'black' }
+    ]
+  },
+  {
+    title: 'a fire truck with a ladder, 150 mm long',
+    words: ['fire truck', 'fire engine', 'firetruck', 'crane', 'excavator', 'digger', 'bulldozer', 'dump', 'garbage', 'tank', 'forklift', 'combine', 'construction'],
+    plan: '150 long, 46 deep, cab at the right. Long low chassis, box body at the left with lockers, cab with windows, turntable and a long ladder on the roof, light bar, hose reel, stripes, six wheels.',
+    pieces: [
+      { id: 'chassis', shape: 'box', wide: 148, deep: 42, tall: 9, on: 'ground', at: [[0, 0]], color: 'dark_gray', round: 1 },
+      { id: 'body', shape: 'box', wide: 98, deep: 46, tall: 32, on: 'chassis', at: [[0, 50]], color: 'red', round: 2 },
+      { id: 'cab', shape: 'box', wide: 44, deep: 46, tall: 36, on: 'chassis', at: [[100, 50]], color: 'red', round: 4 },
+      { id: 'windshield', shape: 'box', wide: 38, deep: 1.5, tall: 15, on: 'cab', sides: ['right'], at: [[50, 80]], color: 'light_blue', round: 0.7 },
+      { id: 'cab_windows', shape: 'box', wide: 15, deep: 1.5, tall: 13, on: 'cab', sides: ['front', 'back'], at: [[20, 80], [84, 80]], color: 'light_blue', round: 0.7 },
+      { id: 'stripes', shape: 'box', wide: 97, deep: 0.8, tall: 4, on: 'body', sides: ['front', 'back'], at: [[50, 28]], color: 'white' },
+      { id: 'lockers', shape: 'box', wide: 20, deep: 1.4, tall: 15, on: 'body', sides: ['front', 'back'], at: [[4, 85], [35, 85], [66, 85], [97, 85]], color: 'gray', lines: 'across' },
+      { id: 'grille', shape: 'box', wide: 22, deep: 1.5, tall: 8, on: 'cab', sides: ['right'], at: [[50, 20]], color: 'gray', lines: 'across' },
+      { id: 'headlights', shape: 'wheel', wide: 6, deep: 2, tall: 6, on: 'cab', sides: ['right'], at: [[8, 22], [92, 22]], color: 'yellow' },
+      { id: 'bumper', shape: 'box', wide: 48, deep: 5, tall: 7, on: 'chassis', sides: ['right'], at: [[50, 50]], color: 'white', round: 1.5 },
+      { id: 'light_bar', shape: 'box', wide: 9, deep: 34, tall: 5, on: 'cab', at: [[80, 50]], color: 'blue', round: 1.5 },
+      { id: 'turntable', shape: 'cylinder', wide: 26, deep: 26, tall: 5, on: 'body', at: [[8, 50]], color: 'gray' },
+      { id: 'ladder_rails', shape: 'box', wide: 124, deep: 2.5, tall: 5, on: 'body', at: [[12, 34], [12, 66]], color: 'white', sink: -5 },
+      { id: 'ladder_rungs', shape: 'box', wide: 2, deep: 16, tall: 2, on: 'body', at: [[2, 50], [15, 50], [28, 50], [41, 50], [54, 50], [67, 50], [80, 50], [93, 50]], color: 'white', sink: -6.5 },
+      { id: 'ladder_support', shape: 'box', wide: 5, deep: 18, tall: 5, on: 'body', at: [[92, 50]], color: 'gray' },
+      { id: 'wheels', shape: 'tire', wide: 24, deep: 8, tall: 24, on: 'chassis', sides: ['front', 'back'], at: [[8, 70], [28, 70], [90, 70]], color: 'black', color2: 'gray', sink: 4 }
+    ]
+  },
+  {
+    title: 'a passenger jet, 160 mm long',
+    words: ['jet', 'airliner', 'airplane', 'boeing', 'airbus', 'fighter'],
+    plan: '160 long, nose to the right. Long white fuselage with a rounded nose and a tapering tail, wings low on both flanks with two engines under each, tailplane, tall colored fin, row of windows, cockpit windows, stripe.',
+    pieces: [
+      { id: 'fuselage', shape: 'bar', wide: 104, deep: 22, tall: 22, on: 'ground', at: [[0, 0]], color: 'white' },
+      { id: 'nose', shape: 'nose', wide: 22, deep: 18, tall: 22, on: 'fuselage', sides: ['right'], color: 'white' },
+      { id: 'tail', shape: 'spike', wide: 22, deep: 36, tall: 22, on: 'fuselage', sides: ['left'], color: 'white', top: 26 },
+      { id: 'wings', shape: 'box', wide: 30, deep: 34, tall: 3.5, on: 'fuselage', sides: ['front', 'back'], at: [[58, 12]], color: 'gray', round: 1.5, sink: 2 },
+      { id: 'wing_tips', shape: 'box', wide: 18, deep: 34, tall: 2.6, on: 'wings', sides: ['front'], at: [[10, 50]], color: 'gray', round: 1, sink: 1.5 },
+      { id: 'engines', shape: 'bar', wide: 19, deep: 9, tall: 9, on: 'wings', sides: ['bottom'], at: [[90, 25]], color: 'blue' },
+      { id: 'outer_engines', shape: 'bar', wide: 17, deep: 8, tall: 8, on: 'wing_tips', sides: ['bottom'], at: [[90, 60]], color: 'blue' },
+      { id: 'tailplane', shape: 'box', wide: 15, deep: 22, tall: 2.5, on: 'tail', sides: ['front', 'back'], at: [[10, 50]], color: 'gray', round: 1, sink: 2 },
+      { id: 'fin', shape: 'taper', wide: 24, deep: 2.6, tall: 28, on: 'tail', at: [[5, 50]], color: 'blue', top: 58 },
+      { id: 'windows', shape: 'box', wide: 2.6, deep: 0.9, tall: 3.4, on: 'fuselage', sides: ['front', 'back'], at: [[6, 66], [14, 66], [22, 66], [30, 66], [38, 66], [46, 66], [54, 66], [62, 66], [70, 66], [78, 66], [86, 66]], color: 'black' },
+      { id: 'cockpit', shape: 'box', wide: 12, deep: 2, tall: 4, on: 'nose', sides: ['front'], at: [[50, 80]], color: 'black', sink: 1 },
+      { id: 'doors', shape: 'box', wide: 5, deep: 0.8, tall: 9, on: 'fuselage', sides: ['front', 'back'], at: [[97, 58]], color: 'gray' }
+    ]
+  },
+  {
+    title: 'a pirate ship, 150 mm long',
+    words: ['pirate', 'galleon', 'warship', 'ship', 'viking', 'frigate'],
+    plan: '150 long, bow to the right. Dark wooden hull of planks with a pointed bow and bowsprit, raised deck with a cabin at the left, three masts with square sails, crow\'s nest, black flag, cannons along both flanks, railings.',
+    pieces: [
+      { id: 'hull', shape: 'taper', wide: 92, deep: 30, tall: 26, on: 'ground', at: [[-12, 0]], color: 'brown', top: 112 },
+      { id: 'bow', shape: 'prow', wide: 33, deep: 34, tall: 26, on: 'hull', sides: ['right'], at: [[50, 100]], color: 'brown' },
+      { id: 'bowsprit', shape: 'spike', wide: 4, deep: 30, tall: 4, on: 'bow', sides: ['right'], at: [[50, 95]], color: 'tan', top: 60, sink: 3 },
+      { id: 'deck', shape: 'box', wide: 100, deep: 31, tall: 2, on: 'hull', color: 'tan', lines: 'up' },
+      { id: 'stern_cabin', shape: 'box', wide: 32, deep: 33, tall: 18, on: 'deck', at: [[0, 50]], color: 'brown', lines: 'across' },
+      { id: 'stern_deck', shape: 'box', wide: 36, deep: 37, tall: 2.5, on: 'stern_cabin', color: 'tan' },
+      { id: 'stern_rail', shape: 'fence', wide: 34, deep: 1.4, tall: 8, on: 'stern_deck', at: [[50, 0], [50, 100]], color: 'yellow' },
+      { id: 'stern_windows', shape: 'window', wide: 7, deep: 1.5, tall: 9, on: 'stern_cabin', sides: ['left'], at: [[8, 50], [50, 50], [92, 50]], color: 'yellow' },
+      { id: 'bands', shape: 'box', wide: 100, deep: 1.5, tall: 3, on: 'hull', sides: ['front', 'back'], at: [[50, 96]], color: 'yellow' },
+      { id: 'cannons', shape: 'spike', wide: 4.5, deep: 7, tall: 4.5, on: 'hull', sides: ['front', 'back'], at: [[20, 62], [40, 62], [60, 62], [80, 62]], color: 'black', top: 85 },
+      { id: 'masts', shape: 'cylinder', wide: 4, deep: 4, tall: 104, on: 'deck', at: [[45, 50], [86, 50]], color: 'tan' },
+      { id: 'big_sails', shape: 'box', wide: 46, deep: 1.5, tall: 34, on: 'masts', sides: ['right'], at: [[50, 24]], color: 'cream' },
+      { id: 'top_sails', shape: 'box', wide: 34, deep: 1.5, tall: 24, on: 'masts', sides: ['right'], at: [[50, 80]], color: 'cream' },
+      { id: 'yards', shape: 'bar', wide: 50, deep: 3, tall: 3, on: 'masts', sides: ['right'], at: [[50, 51], [50, 85]], color: 'tan' },
+      { id: 'crows_nest', shape: 'cylinder', wide: 13, deep: 13, tall: 6, on: 'masts', color: 'brown', sink: 8 },
+      { id: 'flags', shape: 'box', wide: 1, deep: 15, tall: 9, on: 'masts', sides: ['left'], at: [[50, 100]], color: 'black' }
+    ]
+  },
+  {
+    title: 'a steam train engine, 130 mm long',
+    words: ['train', 'steam engine', 'locomotive', 'tram', 'railway', 'wagon', 'carriage', 'metro'],
+    plan: '130 long, 40 deep, pointing right. Flat chassis, round boiler lying along it, tall cab at the left with roof and windows, six wheels, chimney, dome, lamp, cowcatcher, buffers, coal bunker.',
+    pieces: [
+      { id: 'chassis', shape: 'box', wide: 124, deep: 32, tall: 7, on: 'ground', at: [[0, 0]], color: 'black', round: 1 },
+      { id: 'cab', shape: 'box', wide: 34, deep: 38, tall: 44, on: 'chassis', at: [[14, 50]], color: 'red', round: 1.5 },
+      { id: 'bunker', shape: 'box', wide: 15, deep: 34, tall: 22, on: 'chassis', at: [[0, 50]], color: 'red' },
+      { id: 'boiler', shape: 'spike', wide: 28, deep: 62, tall: 28, on: 'cab', sides: ['right'], at: [[50, 15]], color: 'dark_green', top: 100 },
+      { id: 'boiler_bands', shape: 'wheel', wide: 29, deep: 2, tall: 29, on: 'boiler', sides: ['right'], color: 'yellow', sink: 2 },
+      { id: 'smokebox', shape: 'wheel', wide: 27, deep: 10, tall: 27, on: 'boiler', sides: ['right'], color: 'black' },
+      { id: 'lamp', shape: 'wheel', wide: 9, deep: 4, tall: 9, on: 'smokebox', sides: ['right', 'front'], at: [[50, 80]], color: 'yellow' },
+      { id: 'cab_roof', shape: 'box', wide: 42, deep: 45, tall: 4, on: 'cab', color: 'black', round: 1.5 },
+      { id: 'cab_windows', shape: 'window', wide: 18, deep: 1.5, tall: 15, on: 'cab', sides: ['front', 'back'], at: [[50, 85]], color: 'yellow' },
+      { id: 'chimney', shape: 'cone', wide: 11, deep: 11, tall: 20, on: 'boiler', at: [[92, 50]], color: 'black', top: 150 },
+      { id: 'steam_dome', shape: 'dome', wide: 13, deep: 13, tall: 12, on: 'boiler', at: [[52, 50]], color: 'yellow' },
+      { id: 'whistle', shape: 'cylinder', wide: 3, deep: 3, tall: 8, on: 'boiler', at: [[16, 50]], color: 'yellow' },
+      { id: 'wheels', shape: 'tire', wide: 22, deep: 5, tall: 22, on: 'chassis', sides: ['front', 'back'], at: [[12, 80], [38, 80], [64, 80]], color: 'red', color2: 'yellow' },
+      { id: 'small_wheels', shape: 'tire', wide: 14, deep: 5, tall: 14, on: 'chassis', sides: ['front', 'back'], at: [[92, 150]], color: 'red', color2: 'yellow' },
+      { id: 'cowcatcher', shape: 'fin', wide: 30, deep: 12, tall: 11, on: 'chassis', sides: ['right'], at: [[50, 100]], color: 'red' }
+    ]
+  },
+  {
+    title: 'a village church, 120 mm long',
+    words: ['church', 'chapel', 'cathedral', 'temple', 'mosque', 'monastery', 'abbey'],
+    plan: '120 long, 60 deep, 135 tall. Stone nave standing on a plinth with a steep roof, square tower at the left end with a spire, tall windows along both sides, buttresses, door with steps in the tower, clock.',
+    pieces: [
+      { id: 'plinth', shape: 'box', wide: 122, deep: 60, tall: 4, on: 'ground', at: [[0, 0]], color: 'gray' },
+      { id: 'nave', shape: 'box', wide: 80, deep: 46, tall: 36, on: 'plinth', at: [[95, 50]], color: 'cream', lines: 'across' },
+      { id: 'nave_roof', shape: 'roof', wide: 86, deep: 56, tall: 32, on: 'nave', color: 'dark_gray' },
+      { id: 'tower', shape: 'box', wide: 34, deep: 34, tall: 74, on: 'plinth', at: [[3, 50]], color: 'cream', lines: 'across' },
+      { id: 'ledge', shape: 'box', wide: 38, deep: 38, tall: 3, on: 'tower', color: 'gray' },
+      { id: 'spire', shape: 'pyramid', wide: 36, deep: 36, tall: 50, on: 'ledge', color: 'dark_gray' },
+      { id: 'windows', shape: 'window', wide: 10, deep: 2, tall: 22, on: 'nave', sides: ['front', 'back'], at: [[12, 50], [50, 50], [88, 50]], color: 'white' },
+      { id: 'buttresses', shape: 'fin', wide: 4, deep: 6, tall: 30, on: 'nave', sides: ['front', 'back'], at: [[31, 0], [69, 0], [100, 0]], color: 'gray' },
+      { id: 'door', shape: 'door', wide: 15, deep: 2.5, tall: 25, on: 'tower', sides: ['front'], at: [[50, 0]], color: 'brown', color2: 'gray' },
+      { id: 'clock', shape: 'wheel', wide: 13, deep: 1.5, tall: 13, on: 'tower', sides: ['front', 'left', 'back'], at: [[50, 90]], color: 'white' },
+      { id: 'clock_hands', shape: 'box', wide: 1.2, deep: 0.8, tall: 5, on: 'clock', sides: ['front'], at: [[50, 82]], color: 'black' },
+      { id: 'cross_post', shape: 'box', wide: 2, deep: 2, tall: 12, on: 'nave_roof', at: [[98, 50]], color: 'yellow' },
+      { id: 'cross_bar', shape: 'box', wide: 7, deep: 2, tall: 2, on: 'nave_roof', at: [[99, 50]], color: 'yellow', sink: -7 }
+    ]
+  },
+  {
+    title: 'a big tree with a bench, 130 mm tall',
+    words: ['tree', 'oak', 'pine', 'forest', 'flower', 'mushroom', 'cactus', 'plant', 'christmas', 'bush', 'garden', 'treehouse', 'palm'],
+    plan: '130 tall. Round patch of grass, trunk that widens at the foot with roots, crown of overlapping leafy balls in two greens, red apples, bench beside the trunk, mushrooms.',
+    pieces: [
+      { id: 'grass', shape: 'cylinder', wide: 92, deep: 92, tall: 4, on: 'ground', at: [[0, 0]], color: 'green' },
+      { id: 'trunk', shape: 'cone', wide: 24, deep: 24, tall: 58, on: 'grass', at: [[50, 60]], color: 'brown', top: 62 },
+      { id: 'roots', shape: 'fin', wide: 5, deep: 11, tall: 14, on: 'trunk', sides: ['front', 'back', 'left', 'right'], at: [[50, 0]], color: 'brown' },
+      { id: 'crown', shape: 'ball', wide: 62, deep: 62, tall: 62, on: 'trunk', color: 'dark_green', sink: 14 },
+      { id: 'leaves', shape: 'ball', wide: 40, deep: 40, tall: 40, on: 'crown', sides: ['front', 'back', 'left', 'right'], at: [[50, 25]], color: 'green', sink: 1 },
+      { id: 'top_leaves', shape: 'ball', wide: 42, deep: 42, tall: 42, on: 'crown', color: 'green', sink: 2 },
+      { id: 'apples', shape: 'ball', wide: 6, deep: 6, tall: 6, on: 'leaves', sides: ['front'], at: [[25, 40], [70, 68], [60, 20]], color: 'red', sink: 1.5 },
+      { id: 'bench_legs', shape: 'box', wide: 3, deep: 9, tall: 8, on: 'grass', at: [[33, 14], [67, 14]], color: 'dark_gray' },
+      { id: 'bench_seat', shape: 'box', wide: 38, deep: 11, tall: 2, on: 'grass', at: [[50, 13]], color: 'tan', sink: -8 },
+      { id: 'mushrooms', shape: 'cylinder', wide: 3, deep: 3, tall: 5, on: 'grass', at: [[86, 40], [90, 50]], color: 'white' },
+      { id: 'mushroom_caps', shape: 'dome', wide: 8, deep: 8, tall: 4, on: 'mushrooms', color: 'red' }
     ]
   }
 ]

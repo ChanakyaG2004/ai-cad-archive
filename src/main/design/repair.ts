@@ -8,14 +8,16 @@ const LYING = ['front', 'back', 'left', 'right']
  * Small models make a few mistakes over and over that can't be what anyone meant. Fixing
  * them here is instant and certain; asking the model to try again is neither.
  */
-export function repair(pieces: Piece[]): Piece[] {
+export function repair(pieces: Piece[], isNew: (id: string) => boolean = () => true): Piece[] {
   const out: Piece[] = []
   for (const original of pieces) {
     const p: Piece = { ...original, sides: [...new Set(original.sides)], at: original.at.map(([a, b]) => [a, b]) }
     const host = out.find((q) => q.id === p.on)
     if (host && p.on !== 'ground') {
       const around = p.sides.filter((s) => LYING.includes(s))
-      if (ON_TOP_ONLY.has(p.shape) && !p.cut) standOnTop(p, host)
+      // Pieces that were already in a design are where they belong.
+      if (!isNew(p.id)) { /* only overlaps can have appeared, from resizing */ }
+      else if (ON_TOP_ONLY.has(p.shape) && !p.cut) standOnTop(p, host)
       else if (around.length && !FLAT.has(p.shape) && !p.cut) {
         const reach = around.some((s) => s === 'front' || s === 'back') ? host.deep : host.wide
         const face = around.some((s) => s === 'front' || s === 'back') ? host.wide : host.deep

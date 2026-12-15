@@ -69,6 +69,11 @@ export class Session {
     }, record)
   }
 
+  /** Replace everything with a detailed model, inside a transaction. */
+  putDesign(parts: Part[], design: Record<string, unknown>[]) {
+    return this.edit((doc) => ({ ...doc, parts, design }), false)
+  }
+
   /** Go back to an earlier document inside a transaction, when a change turned out to be wrong. */
   restore(doc: CadDocument) {
     return this.edit(() => doc, false)
@@ -92,7 +97,7 @@ export class Session {
           if (p.placement.mode !== 'against' || !gone.has(p.placement.target)) return p
           return { ...p, placement: { mode: 'at', position: this.built.find((b) => b.id === p.id)!.origin } }
         })
-      return { ...doc, parts }
+      return { ...doc, parts, ...(parts.length ? {} : { design: undefined }) }
     }, record)
   }
 

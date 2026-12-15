@@ -1,4 +1,8 @@
 import { z } from 'zod'
+import { Designer } from './design/designer'
+import { DESIGN_SYSTEM } from './design/prompt'
+import { grammarSchema } from './grammar'
+import { chat, CONTEXT_TOKENS, KEEP_LOADED_SECONDS, request, type ChatMessage } from './ollama'
 import type { Session } from './session'
 import { floatingParts } from '../shared/printability'
 import { parseLength } from '../shared/units'
@@ -6,11 +10,7 @@ import { missingAmount, pickOption, type Question } from '../shared/vague'
 import { partLabels, unclearPart } from '../shared/which'
 import { AgentError, assumptionsSchema, jsonSchema, measure, partsSchema, type AgentContext } from './tools'
 
-/** Ollama on this computer. Nothing leaves the machine. */
-const ollamaUrl = () => process.env.AICAD_OLLAMA_URL ?? 'http://127.0.0.1:11434'
 const MAX_ATTEMPTS = 3
-const CONTEXT_TOKENS = 16_384
-const KEEP_LOADED_SECONDS = 30 * 60
 const MODEL_HEADING = 'MODEL (lengths in mm)\n'
 
 /**
@@ -65,25 +65,17 @@ export function droppedUnit(text: string, parts: unknown, current: unknown): num
   return bareLengths(parts).find((n) => n !== 0 && !known.has(n) && stated.some((s) => s !== null && Math.abs(s - Math.abs(n)) < 1e-3))
 }
 
-/** Ollama turns the schema into a grammar. Keep the structure; drop limits that bloat it (zod still enforces them). */
-function grammarSchema(node: unknown): unknown {
-  if (Array.isArray(node)) return node.map(grammarSchema)
+/** Shapes and placements that belong to detailed models. Offering them here only distracts from plain parts. */
+const ONLY_DETAILED = new Set(['gable', 'taper', 'wedge', 'dome', 'arch', 'face'])
+function plainOnly(node: any): any {
+  if (Array.isArray(node)) return node.filter((n) => !ONLY_DETAILED.has(n?.properties?.kind?.const ?? n?.properties?.mode?.const)).map(plainOnly)
   if (!node || typeof node !== 'object') return node
-  // Ollama has no tuples. All of ours hold one type, so "exactly n items" means the same.
-  if ('prefixItems' in node) {
-    const items = node.prefixItems as unknown[]
-    return { type: 'array', items: grammarSchema(items[0]), minItems: items.length, maxItems: items.length }
-  }
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(node)) {
-    if (['default', 'description', 'pattern', 'minLength', 'maxLength', 'minimum', 'maximum'].includes(k)) continue
-    if ((k === 'maxItems' || k === 'minItems') && (v as number) > 4) continue
-    out[k === 'oneOf' ? 'anyOf' : k] = grammarSchema(v)
-  }
+  const out = Object.fromEntries(Object.entries(node).map(([k, v]) => [k, plainOnly(v)])) as any
+  if (out.properties) for (const k of ['cut', 'color', 'also']) delete out.properties[k]
   return out
 }
 const makeFormat = (schema: z.ZodType) => ({
-  ...(grammarSchema(jsonSchema(schema)) as object),
+  ...plainOnly(grammarSchema(jsonSchema(schema))),
   required: ['plan', 'parts', 'delete', 'assumptions', 'reply']
 })
 const FORMAT = makeFormat(replySchema)
@@ -166,7 +158,6 @@ User: a flat T shape, 50 by 30 with 10 wide arms, 15 thick
 const YOU_DECIDE = /^\s*(you (decide|choose|pick)|whatever|anything|surprise me|i don'?t (care|mind|know))\b/i
 
 interface Outcome { reply: string; assumptions: string[]; question?: string; options: string[] }
-interface ChatMessage { role: 'system' | 'user' | 'assistant'; content: string }
 
 export class LocalAgent {
   /** Only the words: the current model is resent each time, so old JSON would just fill the context. */
@@ -174,10 +165,14 @@ export class LocalAgent {
   /** A request we've asked about and not yet built. */
   private open: { request: string; asked: number; options: string[] } | null = null
 
-  private prepared: { model: string; at: number } | null = null
+  private prepared: { model: string; at: number; detailed: boolean } | null = null
   private preparing: { model: string; done: Promise<void> } | null = null
 
-  constructor(private session: Session) {}
+  private designer: Designer
+
+  constructor(private session: Session) {
+    this.designer = new Designer(session)
+  }
 
   /**
    * Have Ollama load the model and read the instructions now, which takes about 20 seconds
@@ -186,9 +181,9 @@ export class LocalAgent {
   prepare(model: string): Promise<void> {
     if (this.session.busy) return Promise.resolve()
     if (this.preparing?.model === model) return this.preparing.done
-    if (this.prepared?.model === model && Date.now() - this.prepared.at < 60_000) return Promise.resolve()
+    if (this.prepared?.model === model && this.prepared.detailed === Boolean(this.session.doc.design) && Date.now() - this.prepared.at < 60_000) return Promise.resolve()
     const done = this.readInstructions(model).then(
-      () => { this.prepared = { model, at: Date.now() } },
+      () => { this.prepared = { model, at: Date.now(), detailed: Boolean(this.session.doc.design) } },
       () => {} // Only a head start. If Ollama has a problem, the real request will explain it.
     ).finally(() => { this.preparing = null })
     this.preparing = { model, done }
@@ -196,10 +191,13 @@ export class LocalAgent {
   }
 
   private async readInstructions(model: string) {
-    const system: ChatMessage = { role: 'system', content: SYSTEM }
+    // With a detailed model on screen, the next request will most likely change it.
+    const detailed = Boolean(this.session.doc.design)
+    const system: ChatMessage = { role: 'system', content: detailed ? DESIGN_SYSTEM : SYSTEM }
+    const heading = detailed ? 'DESIGN is ' : MODEL_HEADING
     // Both steps matter. Ollama can only resume from points where an earlier request ended or
     // branched off, and the second one creates that point right after the instructions.
-    for (const messages of [[system], [system, { role: 'user', content: MODEL_HEADING }]]) {
+    for (const messages of [[system], [system, { role: 'user', content: heading }]]) {
       const response = await request('/api/chat', {
         method: 'POST',
         body: JSON.stringify({
@@ -227,7 +225,15 @@ export class LocalAgent {
       this.open = { request: `${request}\nYou asked: ${question.text}`, asked: asked + 1, options: question.options }
       return
     }
-    const outcome = await this.session.transaction(() => this.attempt(request, mayAsk, ctx))
+    const outcome = await this.session.transaction(async (): Promise<Outcome> => {
+      const from = await this.designer.route(request, ctx)
+      if (!from) return this.attempt(request, mayAsk, ctx)
+      await this.waitUntilReady(ctx)
+      const { reply, assumptions } = await this.designer.run(request, from, ctx)
+      ctx.emit({ type: 'text', text: reply })
+      if (assumptions.length) ctx.emit({ type: 'assumptions', items: assumptions })
+      return { reply, assumptions, options: [] }
+    })
     if (outcome.question) {
       this.open = { request: `${request}\nYou asked: ${outcome.question}`, asked: asked + 1, options: outcome.options }
     } else {
@@ -236,12 +242,23 @@ export class LocalAgent {
     }
   }
 
+  private async waitUntilReady(ctx: AgentContext & { model: string }) {
+    if (this.preparing?.model === ctx.model) {
+      // It's reading the same instructions this request needs, so let it finish.
+      ctx.emit({ type: 'status', text: 'Getting the AI ready' })
+      await Promise.race([this.preparing.done, new Promise((r) => ctx.signal.addEventListener('abort', r, { once: true }))])
+      ctx.signal.throwIfAborted()
+    }
+    this.prepared = null
+  }
+
   /** Questions that don't need the AI to think of them, so they come back instantly. */
   private obviousQuestion(request: string, asked: number, ctx: AgentContext): Question | null {
     const { parts } = this.session.doc
     if (!parts.length) return null
     if (!asked) {
-      const candidates = unclearPart(request, parts, ctx.selectedId)
+      // A detailed model has many windows and wheels; the AI knows them by name.
+      const candidates = this.session.doc.design ? [] : unclearPart(request, parts, ctx.selectedId)
       if (candidates.length) return { text: 'Which one do you mean?', options: partLabels(candidates).slice(0, 8) }
       return missingAmount(request, ctx.unit)
     }
@@ -267,18 +284,12 @@ export class LocalAgent {
       }
     ]
 
-    if (this.preparing?.model === ctx.model) {
-      // It's reading the same instructions this request needs, so let it finish.
-      ctx.emit({ type: 'status', text: 'Getting the AI ready' })
-      await Promise.race([this.preparing.done, new Promise((r) => ctx.signal.addEventListener('abort', r, { once: true }))])
-      ctx.signal.throwIfAborted()
-    }
-    this.prepared = null
+    await this.waitUntilReady(ctx)
 
     for (let i = 0; i < MAX_ATTEMPTS; i++) {
       ctx.emit({ type: 'status', text: i === 0 ? 'Thinking' : 'That didn’t build, trying again' })
       // Reasoning first is several times slower but more careful, so save it for when quick answers fail.
-      const content = await this.chat(messages, mayAsk ? FORMAT : FORMAT_NO_QUESTIONS, ctx, i, i === MAX_ATTEMPTS - 1)
+      const content = await chat(messages, mayAsk ? FORMAT : FORMAT_NO_QUESTIONS, ctx, { temperature: i ? 0.4 : 0, think: i === MAX_ATTEMPTS - 1 })
       const problem = await this.apply(content, text, mayAsk, ctx)
       if (typeof problem !== 'string') {
         if (problem.question) {
@@ -346,71 +357,5 @@ export class LocalAgent {
       return e instanceof Error ? e.message : String(e)
     }
     return { reply: reply.trim() || 'Done.', assumptions, options: [] }
-  }
-
-  private async chat(messages: ChatMessage[], format: object, ctx: AgentContext & { model: string }, attempt: number, careful: boolean): Promise<string> {
-    const think = careful && (await canThink(ctx.model))
-    const response = await request('/api/chat', {
-      method: 'POST',
-      signal: ctx.signal,
-      body: JSON.stringify({
-        model: ctx.model, messages, format, stream: true, think, keep_alive: KEEP_LOADED_SECONDS,
-        // A little randomness on retries stops it repeating the same mistake.
-        options: { temperature: attempt ? 0.4 : 0, num_ctx: CONTEXT_TOKENS, num_predict: 4096 }
-      })
-    })
-    let buffer = ''
-    let content = ''
-    let finished = false
-    const decoder = new TextDecoder()
-    const read = (line: string) => {
-      if (!line.trim()) return
-      const chunk = JSON.parse(line) as { message?: { content?: string }; error?: string; done?: boolean }
-      if (chunk.error) throw new AgentError(`Ollama stopped: ${chunk.error}`)
-      if (!content && chunk.message?.content) ctx.emit({ type: 'status', text: 'Designing' })
-      content += chunk.message?.content ?? ''
-      finished ||= Boolean(chunk.done)
-    }
-    for await (const bytes of response.body!) {
-      // Constrained models can get stuck writing blanks forever. Leaving the loop also stops Ollama.
-      if (/\s{80}$/.test(content)) return content
-      buffer += decoder.decode(bytes, { stream: true })
-      const lines = buffer.split('\n')
-      buffer = lines.pop()!
-      lines.forEach(read)
-    }
-    read(buffer)
-    if (!finished) throw new AgentError('Ollama stopped before finishing. Try again.')
-    return content
-  }
-}
-
-async function request(path: string, init: RequestInit = {}): Promise<Response> {
-  let response: Response
-  try {
-    response = await fetch(ollamaUrl() + path, init)
-  } catch (e) {
-    if (init.signal?.aborted) throw e
-    throw new AgentError("Ollama isn't running. Open the Ollama app, then try again.")
-  }
-  if (response.ok) return response
-  const detail = await response.json().then((b: { error?: string }) => b.error, () => undefined)
-  if (response.status === 404) throw new AgentError("That model isn't installed in Ollama. Choose another in Settings.", true)
-  throw new AgentError(`Ollama had a problem: ${detail ?? response.status}`)
-}
-
-async function canThink(model: string): Promise<boolean> {
-  const response = await request('/api/show', { method: 'POST', body: JSON.stringify({ model }) })
-  return ((await response.json()) as { capabilities?: string[] }).capabilities?.includes('thinking') ?? false
-}
-
-/** Installed chat models, or null when Ollama can't be reached. */
-export async function listModels(): Promise<string[] | null> {
-  try {
-    const response = await request('/api/tags', { signal: AbortSignal.timeout(3000) })
-    const { models } = (await response.json()) as { models: { name: string; capabilities?: string[] }[] }
-    return models.filter((m) => !m.capabilities || m.capabilities.includes('completion')).map((m) => m.name).sort()
-  } catch {
-    return null
   }
 }

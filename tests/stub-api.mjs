@@ -54,7 +54,7 @@ export async function startOllamaStub(replies) {
     if (parsed.options.num_predict === 1) return res.end('{}')
     const reply = replies.shift()
     if (reply?.status) return res.writeHead(reply.status).end(JSON.stringify({ error: 'stub error' }))
-    const text = JSON.stringify({ plan: '', parts: [], delete: [], assumptions: [], reply: '', ...reply })
+    const text = JSON.stringify(reply?.raw ?? { plan: '', parts: [], delete: [], assumptions: [], reply: '', ...reply })
     // Split mid-line to prove the reader copes with arbitrary chunk boundaries.
     const lines = [...text.match(/[^]{1,40}/g).map((content) => ({ message: { content } })), { message: { content: '' }, done: true }]
     const raw = lines.map((l) => JSON.stringify(l) + '\n').join('')

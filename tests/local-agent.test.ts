@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { build, exportModel } from '../src/main/kernel/build'
-import { droppedUnit, listModels, LocalAgent, restoreExact, SYSTEM } from '../src/main/local-agent'
+import { listModels } from '../src/main/ollama'
+import { droppedUnit, LocalAgent, restoreExact, SYSTEM } from '../src/main/local-agent'
 import { Session } from '../src/main/session'
 import type { ChatEvent } from '../src/shared/types'
 // @ts-expect-error plain JS helper shared with the end-to-end test

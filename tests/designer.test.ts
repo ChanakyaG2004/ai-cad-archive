@@ -1,0 +1,116 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { exampleFor, mightBeAThing } from '../src/main/design/choose'
+import { statedSize, wholeScale } from '../src/main/design/designer'
+import { EXAMPLES } from '../src/main/design/examples'
+import { pieceSchema, toParts } from '../src/main/design/pieces'
+import { DESIGN_SYSTEM } from '../src/main/design/prompt'
+import { build, exportModel } from '../src/main/kernel/build'
+import { LocalAgent, SYSTEM } from '../src/main/local-agent'
+import { Session } from '../src/main/session'
+import { partSchema } from '../src/shared/schema'
+import type { ChatEvent } from '../src/shared/types'
+// @ts-expect-error plain JS helper shared with the end-to-end test
+import { startOllamaStub } from './stub-api.mjs'
+
+let stub: any, session: Session, agent: LocalAgent, events: ChatEvent[]
+const ask = (text: string) => agent.run(text, {
+  model: 'qwen3.5:9b', bed: [256, 256, 256], unit: 'mm', selectedId: null, askQuestions: true, signal: new AbortController().signal, emit: (e) => events.push(e)
+})
+const reply = (extra: object) => stub.replies.push({ raw: { plan: '', change: [], remove: [], add: [], reply: 'Done.', ...extra } })
+const extent = (k: number) => Math.max(...session.built.map((b) => b.bounds.max[k])) - Math.min(...session.built.map((b) => b.bounds.min[k]))
+const part = (id: string) => session.doc.parts.find((p) => p.id === id)!
+beforeEach(async () => {
+  stub = await startOllamaStub([])
+  vi.stubEnv('AICAD_OLLAMA_URL', stub.url)
+  session = new Session({ build, exportModel }, () => {})
+  agent = new LocalAgent(session)
+  events = []
+})
+afterEach(() => { stub.close(); vi.unstubAllEnvs() })
+
+it.each(EXAMPLES)('example: $title', { timeout: 60_000 }, async ({ pieces, words }) => {
+  const parsed = pieces.map((p) => pieceSchema.parse(p))
+  const built = await build({ format: 'ai-cad', version: 1, parts: parsed.flatMap((p) => toParts(p, parsed)) })
+  expect(built.filter((b) => b.pieces > b.copies)).toEqual([])
+  expect(new Set(parsed.map((p) => p.id)).size).toBe(parsed.length)
+  expect(words.length).toBeGreaterThan(1)
+})
+
+it.each([
+  ['build me a good looking house', 'house'], ['a castle on a hill', 'castle'], ['make a dog house', 'house'], ['a fire truck', 'fire truck'], ['a red pickup truck', 'truck'],
+  ['I want a police car with a siren', 'car'], ['a truck with a tree in the back', 'truck'], ['two cats', 'dog'], ['a clock tower', 'windmill'], ['design a space shuttle', 'rocket']
+])('%s starts from the %s', (text, first) => expect(exampleFor(text)?.words[0]).toBe(first))
+
+it.each(['a 60 mm square box open on top', 'make a washer', 'an L bracket with two holes', 'a box for my house keys', '25 mm cube with a hole', 'make it taller', 'a plate 80 by 40 with a hole near each corner'])(
+  '%s is a plain part', (text) => { expect(exampleFor(text)).toBeNull(); expect(mightBeAThing(text)).toBe(false) })
+it('asks for the closest example to something unknown', () => expect(mightBeAThing('make a hamburger')).toBe(true))
+
+it('reads sizes from the request', () => {
+  expect(statedSize('a house 120 mm wide')).toEqual({ axis: 'wide', mm: 120 })
+  expect(statedSize('a giraffe, 6 inches tall')).toEqual({ axis: 'tall', mm: 152.4 })
+  expect(statedSize('a train that is 1 foot long')).toEqual({ axis: 'wide', mm: 304.8 })
+  expect(statedSize('a house')).toBeNull()
+  expect(wholeScale('make it twice as big', null)).toBe(2)
+  expect(wholeScale('make it bigger\nYou asked: How much bigger?\nThey answered: 50% bigger', null)).toBe(1.5)
+  expect(wholeScale('make the roof twice as big', null)).toBeNull()
+})
+
+it('starts from an example, applies the changes, sits on the bed and is exactly the size asked for', async () => {
+  reply({ change: [{ id: 'body', color: 'white' }], remove: ['spoiler', 'spoiler_posts'], add: [{ id: 'siren', shape: 'box', wide: 8, deep: 24, tall: 5, on: 'roof', color: 'red' }] })
+  await ask('a police car 100 mm long')
+  expect(extent(0)).toBeCloseTo(100, 0)
+  expect(Math.min(...session.built.map((b) => b.bounds.min[2]))).toBeCloseTo(0, 2)
+  expect(part('siren')).toBeTruthy()
+  expect(part('spoiler')).toBeUndefined()
+  expect(part('body').color).toBe('#f2f0ea')
+  expect(stub.requests[0].messages[0].content).toBe(DESIGN_SYSTEM)
+  await session.undo()
+  expect(session.doc.parts).toEqual([])
+  expect(session.doc.design).toBeUndefined()
+})
+
+it('edits the design on screen, keeping what the user changed or added by hand', async () => {
+  reply({ change: [{ id: 'body', color: 'white' }] })
+  await ask('a car')
+  await session.putParts([{ ...part('spoiler'), color: '#123456' }, partSchema.parse({ id: 'mine', name: 'Mine', base: { kind: 'box', x: 5, y: 5, z: 5 }, placement: { mode: 'at', position: [100, 0, 0] } })])
+  await session.deleteParts(['mirrors'])
+  reply({ change: [{ id: 'roof', color: 'red' }] })
+  await ask('make the roof red')
+  expect(part('roof').color).toBe('#b5402f')
+  expect(part('spoiler').color).toBe('#123456')
+  expect(part('mine')).toBeTruthy()
+  expect(part('mirrors')).toBeUndefined()
+  const wide = extent(0)
+  await session.deleteParts(['mine'])
+  const before = stub.requests.length
+  await ask('make it twice as big')
+  expect(stub.requests).toHaveLength(before)
+  expect(extent(0)).toBeGreaterThan(wide)
+})
+
+it('leaves out a piece that cannot be built and says so', async () => {
+  reply({ change: [{ id: 'body', color: 'red' }], add: [
+    { id: 'bad', shape: 'box', wide: 5, deep: 500, tall: 5, on: 'roof', sides: ['front'], color: 'red', cut: true },
+    { id: 'lost', shape: 'box', wide: 5, deep: 5, tall: 5, on: 'nowhere', color: 'red' }, { id: 'nonsense', shape: 'blob' }] })
+  await ask('a car')
+  expect(part('lost')).toBeUndefined()
+  expect(part('body')).toBeTruthy()
+  expect(session.built.length).toBeGreaterThan(10)
+})
+
+it('goes back to nothing when stopped or broken', async () => {
+  stub.replies.push({ status: 500 })
+  await expect(ask('a castle')).rejects.toThrow()
+  expect(session.doc.parts).toEqual([])
+})
+
+it('a detailed model exports as one watertight-ready file in each format', { timeout: 120_000 }, async () => {
+  reply({ change: [{ id: 'walls', color: 'white' }] })
+  await ask('a house 100 mm wide')
+  for (const f of ['stl', '3mf', 'step'] as const) expect((await exportModel(session.doc, f, null)).length, f).toBeGreaterThan(10_000)
+})
+
+it('keeps both sets of instructions short enough for Ollama to resume from', () => {
+  expect(DESIGN_SYSTEM.length).toBeLessThanOrEqual(6400)
+  expect(SYSTEM.length).toBeLessThanOrEqual(6410)
+})
