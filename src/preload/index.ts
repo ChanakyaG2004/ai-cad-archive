@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type { Api } from '../shared/types'
 
 const call = (channel: string) => (...args: unknown[]) => ipcRenderer.invoke(channel, ...args)
@@ -26,6 +26,8 @@ const api: Api = {
   openMicSettings: call('openMicSettings'),
   transcribe: call('transcribe'),
   onVoiceProgress: on('voiceProgress'),
+  // The page never sees file paths; only the main process does, and it only opens models.
+  openFile: (file: File) => ipcRenderer.invoke('openFile', webUtils.getPathForFile(file)),
   undo: call('undo'),
   redo: call('redo'),
   exportModel: call('exportModel'),

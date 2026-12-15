@@ -204,6 +204,42 @@ function App({ initial, initialSettings }: { initial: AppState; initialSettings:
 
   const working = sending || state.busy
   const answering = Boolean(messages.at(-1)?.options)
+  const selectedPartId = selected?.id
+
+  useEffect(() => {
+    // Delete removes the selected part, unless it's deleting text. Undo brings it back.
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.key !== 'Delete' && e.key !== 'Backspace') || e.metaKey || e.ctrlKey || e.altKey || !selectedPartId || working) return
+      const el = document.activeElement
+      if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement || document.querySelector('dialog[open]')) return
+      e.preventDefault()
+      void window.cad.deletePart(selectedPartId).then(report)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selectedPartId, working, report])
+
+  useEffect(() => {
+    const hasFiles = (e: DragEvent) => Boolean(e.dataTransfer?.types.includes('Files'))
+    const over = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      e.dataTransfer!.dropEffect = 'copy'
+    }
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return
+      e.preventDefault()
+      const file = [...e.dataTransfer!.files].find((f) => f.name.toLowerCase().endsWith('.aicad'))
+      if (file) void window.cad.openFile(file)
+      else setToast('Only AI CAD models (.aicad files) can be opened here.')
+    }
+    window.addEventListener('dragover', over)
+    window.addEventListener('drop', drop)
+    return () => {
+      window.removeEventListener('dragover', over)
+      window.removeEventListener('drop', drop)
+    }
+  }, [])
   return (
     <div className={`app${isMac ? ' mac' : ''}`}>
       <header>

@@ -199,6 +199,8 @@ function buildMenu() {
       submenu: [
         { label: 'New', accelerator: 'CmdOrCtrl+N', click: () => newFile() },
         { label: 'Open…', accelerator: 'CmdOrCtrl+O', click: () => openFile() },
+        // Filled in by macOS from addRecentDocument; choosing one arrives as "open-file".
+        ...(isMac ? [{ role: 'recentDocuments', submenu: [{ role: 'clearRecentDocuments' }] } as MenuItemConstructorOptions] : []),
         { type: 'separator' },
         { label: 'Save', accelerator: 'CmdOrCtrl+S', click: () => save() },
         { label: 'Save As…', accelerator: 'CmdOrCtrl+Shift+S', click: () => save(true) },
@@ -227,7 +229,10 @@ function buildMenu() {
     { role: 'windowMenu' },
     {
       role: 'help',
-      submenu: [{ label: 'Show Log File', click: () => shell.showItemInFolder(logPath()) }]
+      submenu: [
+        { label: 'Show Log File', click: () => shell.showItemInFolder(logPath()) },
+        ...(isMac ? [] : [{ type: 'separator' } as const, { role: 'about' } as const])
+      ]
     }
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
@@ -318,6 +323,9 @@ function registerIpc() {
   }))
   ipcMain.handle('putPart', (_e, part) => whenIdle(async () => session.putParts([partSchema.parse(part)])))
   ipcMain.handle('deletePart', (_e, id) => whenIdle(() => session.deleteParts([String(id)])))
+  ipcMain.handle('openFile', (_e, path) => {
+    if (typeof path === 'string' && extname(path).toLowerCase() === '.aicad') return openFile(path)
+  })
   ipcMain.handle('undo', () => whenIdle(() => session.undo()))
   ipcMain.handle('redo', () => whenIdle(() => session.redo()))
   ipcMain.handle('exportModel', (_e, format, partIds) =>
@@ -392,6 +400,15 @@ if (!app.requestSingleInstanceLock()) {
   })
   void app.whenReady().then(() => {
     log('info', `Starting AI CAD ${app.getVersion()} on ${process.platform} ${process.arch}, Electron ${process.versions.electron}`)
+    app.setAboutPanelOptions({
+      applicationName: 'AI CAD',
+      applicationVersion: app.getVersion(),
+      version: '',
+      credits: 'Geometry by Open CASCADE Technology (LGPL-2.1) through replicad (MIT). ' +
+        'Speech recognition by whisper.cpp (MIT). 3D view by three.js (MIT). The Open CASCADE licence is included with the app.'
+    })
+    // Packaged builds get the icon from electron-builder; this is only so development looks the same.
+    if (isMac && !app.isPackaged) app.dock?.setIcon(join(import.meta.dirname, '../../build/icon.png'))
     settings = new SettingsStore()
     registerIpc()
     buildMenu()

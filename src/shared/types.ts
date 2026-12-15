@@ -89,6 +89,8 @@ export interface Api {
   /** 16 kHz mono 16-bit audio. */
   transcribe(audio: ArrayBuffer): Promise<Transcript>
   onVoiceProgress(fn: (fraction: number) => void): () => void
+  /** Opens a model dropped on the window, asking first if there are unsaved changes. */
+  openFile(file: File): Promise<void>
   undo(): Promise<Result>
   redo(): Promise<Result>
   exportModel(format: ExportFormat, partIds: string[] | null): Promise<Result>
