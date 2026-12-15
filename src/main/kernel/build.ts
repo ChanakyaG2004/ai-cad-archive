@@ -557,16 +557,16 @@ export async function build(doc: CadDocument): Promise<BuiltPart[]> {
 /** STL is one merged solid ready to slice; 3MF and STEP keep parts separate and named. */
 export async function exportModel(doc: CadDocument, format: ExportFormat, partIds: string[] | null): Promise<Uint8Array> {
   await initKernel()
-  const all = buildPlaced(doc).flatMap((p, i) => (p ? [{ name: doc.parts[i].name, id: doc.parts[i].id, solids: p.solids, solid: p.compound }] : []))
+  const all = buildPlaced(doc).flatMap((p, i) => (p ? [{ name: doc.parts[i].name, id: doc.parts[i].id, color: doc.parts[i].color, solids: p.solids, solid: p.compound }] : []))
   const chosen = partIds ? all.filter((p) => partIds.includes(p.id)) : all
   if (!chosen.length) throw new BuildError('There is nothing to export yet.')
   const fine = { tolerance: 0.01, angularTolerance: 0.1 }
   if (format === 'step') {
-    const blob = exportSTEP(chosen.map((p) => ({ shape: p.solid.clone(), name: p.name })), { unit: 'MM' })
+    const blob = exportSTEP(chosen.map((p) => ({ shape: p.solid.clone(), name: p.name, ...(p.color ? { color: p.color } : {}) })), { unit: 'MM' })
     return new Uint8Array(await blob.arrayBuffer())
   }
   if (format === '3mf') {
-    return write3mf(chosen.map((p): NamedMesh => ({ name: p.name, ...weldMesh(p.solid.mesh(fine)) })))
+    return write3mf(chosen.map((p): NamedMesh => ({ name: p.name, color: p.color, ...weldMesh(p.solid.mesh(fine)) })))
   }
   const merged = attempt('Merging the parts', 'Try exporting them separately.', () => {
     const [first, ...rest] = chosen.flatMap((p) => p.solids)

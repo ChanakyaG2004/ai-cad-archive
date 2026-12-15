@@ -240,7 +240,7 @@ function buildMenu() {
         { label: 'Save As…', accelerator: 'CmdOrCtrl+Shift+S', click: () => save(true) },
         { type: 'separator' },
         { label: 'Export', submenu: [
-          exportItem('3MF (separate parts)…', '3mf'), exportItem('STL (one solid)…', 'stl'), exportItem('STEP (for other CAD)…', 'step')
+          exportItem('3MF (separate parts in colour)…', '3mf'), exportItem('STL (one solid)…', 'stl'), exportItem('STEP (for other CAD)…', 'step')
         ] },
         ...(isMac ? [] : [{ type: 'separator' } as const, settingsItem, { role: 'quit' } as const])
       ]

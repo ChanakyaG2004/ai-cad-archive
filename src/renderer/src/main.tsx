@@ -255,7 +255,7 @@ function App({ initial, initialSettings }: { initial: AppState; initialSettings:
             onChange={(e) => window.cad.exportModel(e.target.value as ExportFormat, null).then(report)}
           >
             <option value="" disabled hidden>Export</option>
-            <option value="3mf">3MF, separate parts</option>
+            <option value="3mf">3MF, separate parts in colour</option>
             <option value="stl">STL, one solid</option>
             <option value="step">STEP, for other CAD</option>
           </select>

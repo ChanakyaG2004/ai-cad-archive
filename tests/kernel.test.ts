@@ -247,6 +247,19 @@ describe('export', () => {
       expect(openEdges({ vertices: [], triangles })).toBe(0)
     }
   })
+  it('3MF and STEP carry the colour of each part', async () => {
+    const d = plate()
+    d.parts[0].color = '#b5402f'
+    d.parts[1].color = '#4474a8'
+    const xml = strFromU8(unzipSync(await exportModel(d, '3mf', null))['3D/3dmodel.model'])
+    expect(xml).toContain('<basematerials id="1"><base name="Color 1" displaycolor="#B5402FFF"/><base name="Color 2" displaycolor="#4474A8FF"/></basematerials>')
+    expect(xml).toMatch(/name="Post" type="model" pid="1" pindex="1"/)
+    // Every object an item builds must exist.
+    const ids = [...xml.matchAll(/<object id="(\d+)"/g)].map((m) => m[1])
+    expect([...xml.matchAll(/objectid="(\d+)"/g)].map((m) => m[1])).toEqual(ids)
+    const step = new TextDecoder().decode(await exportModel(d, 'step', null))
+    expect(step).toMatch(/COLOUR_RGB/)
+  })
   it('STEP names parts and uses millimetres', async () => {
     const text = new TextDecoder().decode(await exportModel(plate(), 'step', null))
     expect(text).toContain('ISO-10303-21')
