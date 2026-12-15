@@ -127,7 +127,9 @@ const DETAILED: DetailCase[] = [
   ['castle at a size', ['a castle 200 mm wide'], (s) => near(extent(s, 0), 200, 0.01)],
   ['red truck', ['a red pickup truck'], (s) => expect(color(s, 'body')).toBe(COLORS.red)],
   ['robot', ['make me a robot']],
-  ['unknown thing', ['a hamburger']],
+  ['anything', ['a hamburger']],
+  // Nothing named it, but it is like the dog: the AI should pick that example.
+  ['unknown animal', ['a kangaroo'], (s) => expect(s.doc.parts.some((p) => p.id === 'legs')).toBe(true)],
   ['roof red', ['a house', 'make the roof red'], (s) => expect(color(s, 'roof')).toBe(COLORS.red)],
   ['add a garage', ['a house', 'add a garage on the right side'], (s, steps) => expect(steps[1].parts).toBeGreaterThan(steps[0].parts)],
   ['turn into', ['a car', 'turn it into a police car'], (s, steps) => expect(steps[1].design).not.toBe(steps[0].design)],
@@ -305,21 +307,34 @@ describe.skipIf(!model)('detailed models', () => {
       let said = ''
       let leftOut: string[] = []
       let waited = 0
+      // Like nothing in the examples, so plain parts are a fair answer, as long as something is built in time.
+      const plainIsFine = name === 'anything'
       try {
         for (const request of requests) {
           await agent.prepare(model!)
           const t = Date.now()
           leftOut = []
-          await agent.run(request, context(null, (e) => {
+          let asked = false
+          const emit = (e: ChatEvent) => {
             if (e.type === 'assumptions') leftOut = e.items.filter((a) => a.startsWith('Left out'))
             if (e.type === 'text' || e.type === 'question') said += ` ${e.type === 'question' ? 'ASKED: ' : ''}${e.text}`
-          }))
+            if (e.type === 'question') asked = true
+          }
+          await agent.run(request, context(null, emit))
+          // Asking "how much taller?" is right; answer the way a user tapping the button would.
+          if (asked) {
+            said += ' ANSWERED: You decide.'
+            await agent.run('You decide', context(null, emit))
+          }
           waited += (Date.now() - t) / 1000
           times.push(`${((Date.now() - t) / 1000).toFixed(0)}s`)
           steps.push({ parts: session.doc.parts.length, design: JSON.stringify(session.doc.design), wide: extent(session, 0), tall: extent(session, 2) })
         }
-        expect(session.doc.design?.length, 'a detailed design').toBeGreaterThan(0)
-        expect(session.built.length, 'parts built').toBeGreaterThanOrEqual(6)
+        if (!plainIsFine) {
+          expect(session.doc.design?.length, 'a detailed design').toBeGreaterThan(0)
+          expect(session.built.length, 'parts built').toBeGreaterThanOrEqual(6)
+        }
+        expect(session.built.length, 'something built').toBeGreaterThan(0)
         expect(Math.abs(Math.min(...session.built.map((b) => b.bounds.min[2]))), 'sits on the bed').toBeLessThan(0.05)
         expect(leftOut, 'nothing left out').toEqual([])
         verify?.(session, steps)

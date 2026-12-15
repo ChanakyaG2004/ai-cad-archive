@@ -350,7 +350,16 @@ export class LocalAgent {
       const from = await this.designer.route(request, ctx)
       if (!from) return this.attempt(request, mayAsk, ctx)
       await this.waitUntilReady(ctx)
-      const { reply, assumptions } = await this.designer.run(request, from, ctx)
+      // The same limit as plain parts. Measured, these take 12 to 30 seconds a request.
+      const timeUp = AbortSignal.timeout(this.limits.totalMs)
+      let result: { reply: string; assumptions: string[] }
+      try {
+        result = await this.designer.run(request, from, { ...ctx, signal: AbortSignal.any([ctx.signal, timeUp]) })
+      } catch (e) {
+        if (timeUp.aborted && !ctx.signal.aborted) throw tooLong()
+        throw e
+      }
+      const { reply, assumptions } = result
       ctx.emit({ type: 'text', text: reply })
       if (assumptions.length) ctx.emit({ type: 'assumptions', items: assumptions })
       return { reply, assumptions, options: [] }

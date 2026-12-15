@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { exampleFor, mightBeAThing } from '../src/main/design/choose'
-import { largestScale, mentionsPiece, pieceOf, replaces, statedSize, wholeScale } from '../src/main/design/designer'
+import { largestScale, mentionsPiece, onlyTheExample, pieceOf, replaces, statedSize, wholeScale } from '../src/main/design/designer'
 import { EXAMPLES } from '../src/main/design/examples'
 import { pieceSchema, toParts } from '../src/main/design/pieces'
 import { DESIGN_SYSTEM } from '../src/main/design/prompt'
@@ -71,7 +71,7 @@ it('starts from an example, applies the changes, sits on the bed and is exactly 
 
 it('edits the design on screen, keeping what the user changed or added by hand', async () => {
   reply({ change: [{ id: 'body', color: 'white' }] })
-  await ask('a car')
+  await ask('a white car')
   await session.putParts([{ ...part('spoiler'), color: '#123456' }, partSchema.parse({ id: 'mine', name: 'Mine', base: { kind: 'box', x: 5, y: 5, z: 5 }, placement: { mode: 'at', position: [100, 0, 0] } })])
   await session.deleteParts(['mirrors'])
   reply({ change: [{ id: 'roof', color: 'red' }] })
@@ -92,7 +92,7 @@ it('leaves out a piece that cannot be built and says so', async () => {
   reply({ change: [{ id: 'body', color: 'red' }], add: [
     { id: 'bad', shape: 'box', wide: 5, deep: 500, tall: 5, on: 'roof', sides: ['front'], color: 'red', cut: true },
     { id: 'lost', shape: 'box', wide: 5, deep: 5, tall: 5, on: 'nowhere', color: 'red' }, { id: 'nonsense', shape: 'blob' }] })
-  await ask('a car')
+  await ask('a red car')
   expect(part('lost')).toBeUndefined()
   expect(part('body')).toBeTruthy()
   expect(session.built.length).toBeGreaterThan(10)
@@ -100,12 +100,11 @@ it('leaves out a piece that cannot be built and says so', async () => {
 
 it('goes back to nothing when stopped or broken', async () => {
   stub.replies.push({ status: 500 })
-  await expect(ask('a castle')).rejects.toThrow()
+  await expect(ask('a stone castle')).rejects.toThrow()
   expect(session.doc.parts).toEqual([])
 })
 
 it('a detailed model exports as one watertight-ready file in each format', { timeout: 120_000 }, async () => {
-  reply({ change: [{ id: 'walls', color: 'white' }] })
   await ask('a house 100 mm wide')
   for (const f of ['stl', '3mf', 'step'] as const) expect((await exportModel(session.doc, f, null)).length, f).toBeGreaterThan(10_000)
 })
@@ -128,7 +127,6 @@ describe('editing a detailed model', () => {
   })
 
   it('leaves parts the user added where they are', { timeout: 60_000 }, async () => {
-    reply({})
     await ask('a car')
     await session.putParts([mine()])
     for (const color of ['red', 'blue']) {
@@ -140,7 +138,6 @@ describe('editing a detailed model', () => {
   })
 
   it('keeps the user\'s parts when an edit also gives a size, and measures the design alone', { timeout: 60_000 }, async () => {
-    reply({})
     await ask('a house')
     await session.putParts([mine()])
     reply({ size: { wide: 200 }, change: [{ id: 'roof', color: 'red' }] })
@@ -150,7 +147,6 @@ describe('editing a detailed model', () => {
   })
 
   it('refuses a size its pieces could not be read back at, and keeps working', { timeout: 60_000 }, async () => {
-    reply({})
     await ask('a house')
     const before = session.doc
     await expect(ask('make it 6000 mm wide')).rejects.toThrow(/can't go past 3 m/)
@@ -177,7 +173,6 @@ describe('editing a detailed model', () => {
   })
 
   it('lets the AI change a piece the user edited by hand', { timeout: 60_000 }, async () => {
-    reply({})
     await ask('a car')
     await session.putParts([{ ...part('roof'), color: '#123456' }])
     reply({ change: [{ id: 'roof', tall: 6 }] })
@@ -197,7 +192,6 @@ describe('editing a detailed model', () => {
   })
 
   it('keeps sub-parts the user deleted deleted', { timeout: 60_000 }, async () => {
-    reply({})
     await ask('a car')
     await session.deleteParts(['wheels_rim'])
     reply({ change: [{ id: 'roof', color: 'red' }] })
@@ -205,5 +199,26 @@ describe('editing a detailed model', () => {
     expect(part('wheels')).toBeTruthy()
     expect(part('wheels_rim')).toBeUndefined()
     expect(part('wheels_hub')).toBeUndefined()
+  })
+})
+
+describe('a request that only names an example', () => {
+  const example = (word: string) => EXAMPLES.find((e) => e.words[0] === word)!
+  it.each([['a house', 'house'], ['make me a robot', 'robot'], ['a castle 200 mm wide', 'castle'], ['Build a car, please.', 'car']])('%s needs no AI', (text, word) =>
+    expect(onlyTheExample(text, example(word))).toBe(true))
+  it.each([['a big castle', 'castle'], ['a red pickup truck', 'truck'], ['a house with a garage', 'house'], ['a police car', 'car'], ['a cat', 'dog']])('%s does', (text, word) =>
+    expect(onlyTheExample(text, example(word))).toBe(false))
+
+  it('shows the example straight away, at the size asked for, without asking the AI', { timeout: 60_000 }, async () => {
+    await ask('a castle 200 mm wide')
+    expect(stub.requests).toHaveLength(0)
+    expect(extent(0)).toBeCloseTo(200, 0)
+    expect(events).toContainEqual({ type: 'text', text: "Here's a castle. Tell me what to change." })
+  })
+
+  it('never answers "It\'s already a house" when the AI leaves a new example as it was', { timeout: 60_000 }, async () => {
+    reply({ reply: "It's already a house." })
+    await ask('a nice cosy house')
+    expect(events).toContainEqual({ type: 'text', text: "Here's a two-storey house." })
   })
 })

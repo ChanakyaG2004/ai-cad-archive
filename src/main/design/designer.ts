@@ -68,10 +68,16 @@ export class Designer {
       await this.show(scaleAll(start, factor), extras, omit, ctx)
       return { reply: `Now ${this.extent(start).map((n) => Math.round(n)).join(' × ')} mm.`, assumptions: [] }
     }
+    const name = fresh ? from.title.replace(/,.*/, '') : ''
     if (fresh) {
       // Something to look at straight away, while the AI works out the changes.
-      ctx.emit({ type: 'status', text: `Starting from ${from.title.replace(/,.*/, '')}` })
+      ctx.emit({ type: 'status', text: `Starting from ${name}` })
       await this.show(start, [], omit, ctx)
+      // "A house" or "a castle 200 mm wide" asks for nothing the example doesn't already have.
+      if (onlyTheExample(text, from)) {
+        if (wanted) await this.scaleTo(start, wanted, [], omit, ctx)
+        return { reply: `Here's ${name}. Tell me what to change.`, assumptions: wanted ? [] : [`About ${Math.round(Math.max(...this.extent(start)))} mm overall`] }
+      }
     }
 
     const selected = fresh ? undefined : pieceOf(ctx.selectedId, start)
@@ -80,7 +86,14 @@ export class Designer {
       { role: 'user', content: `DESIGN is ${fresh ? from.title : 'the model on screen'}\n${JSON.stringify(start)}\n${selected ? `SELECTED: ${selected.id}\n` : ''}\nUser: ${text}` }
     ]
     for (let attempt = 0; attempt < 2; attempt++) {
-      const content = await chat(messages, FORMAT, ctx, { temperature: attempt ? 0.5 : 0, limit: 5000 })
+      let content: string
+      try {
+        content = await chat(messages, FORMAT, ctx, { temperature: attempt ? 0.5 : 0, limit: 5000 })
+      } catch (e) {
+        // Out of time while adapting a new example: the example itself is still a good answer.
+        if (fresh && (ctx.signal.reason as Error | undefined)?.name === 'TimeoutError') return { reply: `Here's ${name} to start from. Tell me what to change.`, assumptions: [] }
+        throw e
+      }
       ctx.signal.throwIfAborted()
       let problem: string
       const reply = parse(content)
@@ -89,7 +102,8 @@ export class Designer {
         const changed = applyChange(start, reply)
         const added = new Set(reply.add.map((p) => p.id))
         const pieces = repair(changed, (id) => added.has(id))
-        const same = JSON.stringify(pieces) === JSON.stringify(start)
+        // Repairs reorder and tidy pieces even when nothing was asked for, so look at what the AI asked for too.
+        const same = (!reply.change.length && !reply.remove.length && !reply.add.length) || JSON.stringify(pieces) === JSON.stringify(start)
         // The exact size the user said, when it is for the whole model. A request that also names a piece
         // ("make the roof red and the house 200 mm wide") counts only if the AI read it the same way.
         const agreed = stated && reply.size && Math.abs((reply.size[stated.axis] ?? NaN) - stated.mm) <= stated.mm * 0.02
@@ -102,7 +116,8 @@ export class Designer {
           const { left, dropped } = await this.show(pieces, [...kept, ...extras], omit, ctx)
           if (size) await this.scaleTo(left, size, extras, omit, ctx)
           return {
-            reply: reply.reply.trim() || 'Done.',
+            // When it left a new example as it was, its reply is usually "It's already a house".
+            reply: fresh && same ? `Here's ${name}.` : reply.reply.trim() || 'Done.',
             assumptions: [
               ...(fresh && !wanted ? [`About ${Math.round(Math.max(...this.extent(left)))} mm overall`] : []),
               ...dropped.map((p) => `Left out ${p.id.replace(/_/g, ' ')}, which couldn't be built`)
@@ -234,9 +249,20 @@ export function mentionsPiece(text: string, pieces: Piece[]): boolean {
 /** The thing asked for, without the details that follow it: "a house 120 mm wide" of "... with a 30 mm wide door". */
 const mainClause = (text: string) => text.replace(/\b(with|having|plus|next to|beside|and an?)\b.*/is, '')
 
+const SIZE = /(\d+(?:[\s-]+\d+\/\d+|\/\d+|\.\d+)?)[\s-]*(mm|millimet(?:er|re)s?|cm|centimet(?:er|re)s?|inch(?:es)?|in|"|ft|foot|feet)[\s-]*(wide|long|in length|tall|high|in height|deep)\b/i
+const FILLER = /\b(a|an|the|me|my|us|i|we|please|can|could|would|will|you|make|build|create|design|model|draw|generate|give|want|need|like|print|of|some|one|nice|cool|good|looking|simple|basic|new|just|lets?|let's|to|for|that|is|be|thanks?|thank)\b/gi
+
+/** Does the request name the example and nothing more, apart from an overall size? Then the AI has nothing to change. */
+export function onlyTheExample(text: string, example: Example): boolean {
+  let rest = text.toLowerCase().replace(new RegExp(SIZE.source, 'gi'), ' ')
+  // Only the word for what the example is: "a police car" still needs the AI to add the siren.
+  rest = rest.replace(new RegExp(`\\b${example.words[0].replace(' ', '[ -]?')}(s|es)?\\b`, 'g'), ' ')
+  return !rest.replace(FILLER, ' ').replace(/[^a-z0-9]+/g, ' ').trim()
+}
+
 /** "120 mm wide", "8 inches tall". Anything else about size is up to the AI. */
 export function statedSize(text: string): { axis: Axis; mm: number } | null {
-  const m = text.match(/(\d+(?:[\s-]+\d+\/\d+|\/\d+|\.\d+)?)[\s-]*(mm|millimet(?:er|re)s?|cm|centimet(?:er|re)s?|inch(?:es)?|in|"|ft|foot|feet)[\s-]*(wide|long|in length|tall|high|in height|deep)\b/i)
+  const m = text.match(SIZE)
   if (!m) return null
   const unit = m[2].toLowerCase().replace(/^milli.*/, 'mm').replace(/^centi.*/, 'cm')
   const mm = parseLength(`${m[1].replace(/\s+/g, ' ')} ${unit}`)
