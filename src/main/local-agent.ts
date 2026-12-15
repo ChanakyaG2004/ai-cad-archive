@@ -5,7 +5,9 @@ import { grammarSchema } from './grammar'
 import { chat, CONTEXT_TOKENS, KEEP_LOADED_SECONDS, request, type ChatMessage } from './ollama'
 import type { Session } from './session'
 import { floatingParts } from '../shared/printability'
-import { parseLength } from '../shared/units'
+import type { Part } from '../shared/schema'
+import type { BuiltPart } from '../shared/types'
+import { clean, parseLength } from '../shared/units'
 import { missingAmount, pickOption, type Question } from '../shared/vague'
 import { partLabels, unclearPart } from '../shared/which'
 import { AgentError, assumptionsSchema, jsonSchema, measure, partsSchema, type AgentContext } from './tools'
@@ -210,6 +212,24 @@ export function salvage(content: string): Record<string, unknown> | null {
   return { plan: plan ? JSON.parse(`"${plan}"`) : '', parts, delete: [], assumptions: [], reply: '' }
 }
 
+/** A part placed by coordinates over another part but not touching it: the same part resting on top of the highest one below. */
+export function restingPlace(part: Part, floating: BuiltPart, built: BuiltPart[]): Part | null {
+  if (part.placement.mode !== 'at' || part.placement.also?.length) return null
+  const [a, b] = [floating.bounds.min, floating.bounds.max]
+  const under = built.filter((o) => o.id !== part.id && o.bounds.max[2] <= a[2] + 0.01 &&
+    [0, 1].every((k) => o.bounds.min[k] < b[k] - 0.01 && o.bounds.max[k] > a[k] + 0.01))
+  if (!under.length) return null
+  const target = under.reduce((x, y) => (y.bounds.max[2] > x.bounds.max[2] ? y : x))
+  const middle = (o: BuiltPart, k: number) => (o.bounds.min[k] + o.bounds.max[k]) / 2
+  return {
+    ...part,
+    placement: {
+      mode: 'against', target: target.id, side: 'top', alignX: 'center', alignY: 'center', alignZ: 'center',
+      offset: [clean(middle(floating, 0) - middle(target, 0)), clean(middle(floating, 1) - middle(target, 1)), 0]
+    }
+  }
+}
+
 /** Matches the button in the window, and what people say instead of pressing it. */
 const YOU_DECIDE = /^\s*(you (decide|choose|pick)|whatever|anything|surprise me|i don'?t (care|mind|know))\b/i
 
@@ -404,10 +424,25 @@ export class LocalAgent {
         ctx.emit({ type: 'status', text: 'Building' })
         await this.session.putParts(parts, false)
       }
-      const floating = floatingParts(this.session.built).find((b) => parts.some((p) => p.id === b.id) && !alreadyFloating.has(b.id))
-      if (floating && !/\b(float\w*|above|gap|apart|raise\w*|lift\w*|up)\b/i.test(text)) {
-        await this.session.restore(before)
-        return `"${floating.id}" floats in the air, ${floating.bounds.min[2]} mm above the bed and touching nothing. Place it "against" the part it rests on (side "top"), or at z = 0.`
+      const newlyFloating = () => floatingParts(this.session.built).filter((b) => parts.some((p) => p.id === b.id) && !alreadyFloating.has(b.id))
+      if (newlyFloating().length && !/\b(float\w*|above|gap|apart|raise\w*|lift\w*|up)\b/i.test(text)) {
+        // "A on top of B" placed by coordinates at the wrong height: rest it on what is under it.
+        const settled = newlyFloating().flatMap((b) => {
+          const fixed = restingPlace(this.session.doc.parts.find((p) => p.id === b.id)!, b, this.session.built)
+          return fixed ? [fixed] : []
+        })
+        if (settled.length) {
+          await this.session.putParts(settled, false)
+          for (const p of settled) {
+            const on = this.session.doc.parts.find((q) => q.id === (p.placement as { target: string }).target)
+            assumptions.push(`${p.name} rests on ${on?.name ?? 'the part below'}`)
+          }
+        }
+        const floating = newlyFloating()[0]
+        if (floating) {
+          await this.session.restore(before)
+          return `"${floating.id}" floats in the air, ${floating.bounds.min[2]} mm above the bed and touching nothing. Place it "against" the part it rests on (side "top"), or at z = 0.`
+        }
       }
       if (remove.length) await this.session.deleteParts(remove, false)
     } catch (e) {

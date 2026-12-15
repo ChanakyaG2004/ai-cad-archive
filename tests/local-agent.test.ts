@@ -183,3 +183,16 @@ it('salvages finished parts from a reply that was cut off', () => {
   expect(repeatsAPart('{"parts":[{"id":"a","name":"A"},{"id":"b","name":"B","placement":{"target":"a"}}]')).toBe(false)
   expect(repeatsAPart('{"parts":[{"id":"a","name":"A"},{"id": "a", "name":"A"')).toBe(true)
 })
+
+it('rests a part placed above another onto it, instead of asking again', async () => {
+  // What qwen3.5 really sent for "a 1 ft by 2 ft bar on top of a 2 ft by 1 ft bar".
+  const bar = (id: string, x: string, y: string, z: number) =>
+    ({ id, name: id === 'top' ? 'Top bar' : 'Bottom bar', base: { kind: 'box', x, y, z: 20 }, placement: { mode: 'at', position: [z ? 30 : 0, 0, z] } })
+  stub.replies.push({ parts: [bar('top', '1 ft', '2 ft', 40), bar('bottom', '2 ft', '1 ft', 0)], reply: 'Stacked.' })
+  await ask('a 1 foot by 2 foot bar on top of a 2 foot by 1 foot bar')
+  expect(stub.requests).toHaveLength(1)
+  const top = session.built.find((b) => b.id === 'top')!
+  expect(top.bounds.min).toEqual([30 - 152.4, -304.8, 20])
+  expect(session.doc.parts[0].placement).toMatchObject({ mode: 'against', target: 'bottom', side: 'top', offset: [30, 0, 0] })
+  expect(events).toContainEqual({ type: 'assumptions', items: ['Top bar rests on Bottom bar'] })
+})
