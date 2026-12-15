@@ -7,6 +7,7 @@ import type { ChatEvent, ExportFormat, MenuCommand, Result, Transcript, VoiceAcc
 import { Agent, explainError } from './agent'
 import { WorkerKernel } from './kernel/client'
 import { LocalAgent } from './local-agent'
+import { log, logPath } from './log'
 import { listModels } from './ollama'
 import createKernelWorker from './kernel/worker?nodeWorker'
 import { Session } from './session'
@@ -16,6 +17,10 @@ import { downloadModel, hasModel, VOICE_MODEL } from './speech/model'
 
 const FILE_FILTER = [{ name: 'AI CAD model', extensions: ['aicad'] }]
 const isMac = process.platform === 'darwin'
+
+// Something we didn't foresee. Keep running: the document is still intact, and the log says what happened.
+process.on('uncaughtException', (e) => log('error', 'Uncaught exception', e))
+process.on('unhandledRejection', (e) => log('error', 'Unhandled rejection', e))
 
 let window: BrowserWindow | null = null
 let settings: SettingsStore
@@ -61,6 +66,7 @@ async function attempt(fn: () => Promise<unknown>): Promise<Result> {
     await fn()
     return { ok: true }
   } catch (e) {
+    log('warn', 'Action failed', e)
     return { ok: false, error: e instanceof z.ZodError ? z.prettifyError(e) : e instanceof Error ? e.message : String(e) }
   }
 }
@@ -109,8 +115,27 @@ async function confirmDiscard(): Promise<boolean> {
 }
 
 async function openPath(path: string) {
-  const parsed = documentSchema.safeParse(JSON.parse(await readFile(path, 'utf8')))
-  if (!parsed.success) throw new Error(`${basename(path)} isn't a model this version can open.`)
+  const name = basename(path)
+  let text: string
+  try {
+    text = await readFile(path, 'utf8')
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code
+    throw new Error(code === 'ENOENT' ? `${name} doesn't exist any more. It may have been moved or deleted.`
+      : code === 'EACCES' || code === 'EPERM' ? `AI CAD isn't allowed to read ${name}.`
+      : `${name} couldn't be read.`)
+  }
+  let json: unknown
+  try {
+    json = JSON.parse(text)
+  } catch {
+    throw new Error(`${name} is damaged or isn't an AI CAD model.`)
+  }
+  const parsed = documentSchema.safeParse(json)
+  if (!parsed.success) {
+    log('warn', `Rejected ${name}`, z.prettifyError(parsed.error))
+    throw new Error(`${name} isn't a model this version can open.`)
+  }
   await session.load(parsed.data, path)
   forgetConversation()
   app.addRecentDocument(path)
@@ -198,7 +223,11 @@ function buildMenu() {
         ...(app.isPackaged ? [] : [{ role: 'toggleDevTools' } as const, { role: 'reload' } as const])
       ]
     },
-    { role: 'windowMenu' }
+    { role: 'windowMenu' },
+    {
+      role: 'help',
+      submenu: [{ label: 'Show Log File', click: () => shell.showItemInFolder(logPath()) }]
+    }
   ]
   Menu.setApplicationMenu(Menu.buildFromTemplate(template))
 }
@@ -246,6 +275,17 @@ function createWindow() {
   })
   win.webContents.on('will-navigate', (event) => event.preventDefault())
 
+  // The document lives in this process, so a crashed page can simply be reloaded with nothing lost.
+  let reloads: number[] = []
+  win.webContents.on('render-process-gone', (_e, details) => {
+    log('error', 'Window content stopped', details)
+    if (details.reason === 'clean-exit' || win.isDestroyed()) return
+    // Something that crashes on every load would otherwise reload forever.
+    reloads = [...reloads.filter((t) => Date.now() - t < 60_000), Date.now()]
+    if (reloads.length <= 3) win.webContents.reload()
+    else dialog.showErrorBox('AI CAD stopped working', `The window keeps crashing. Save from the File menu if you can, then restart the app. Details are in ${logPath()}.`)
+  })
+
   if (process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else void win.loadFile(join(import.meta.dirname, '../renderer/index.html'))
 }
@@ -288,6 +328,7 @@ function registerIpc() {
     try {
       return { ok: true, text: await speech.transcribe(audio) }
     } catch (e) {
+      log('warn', 'Speech recognition failed', e)
       return { ok: false, error: e instanceof Error ? e.message : String(e) }
     }
   })
@@ -312,6 +353,7 @@ function registerIpc() {
       return { ok: true }
     } catch (e) {
       if (abort.signal.aborted) return { ok: false, error: 'Stopped. Nothing was changed.', cancelled: true }
+      log('warn', `Request failed (${provider}${provider === 'ollama' ? ` ${model}` : ''})`, e)
       return { ok: false, ...explainError(e) }
     } finally {
       if (chatAbort === abort) chatAbort = null
@@ -335,6 +377,7 @@ if (!app.requestSingleInstanceLock()) {
     if (path) void openFile(path)
   })
   void app.whenReady().then(() => {
+    log('info', `Starting AI CAD ${app.getVersion()} on ${process.platform} ${process.arch}, Electron ${process.versions.electron}`)
     settings = new SettingsStore()
     registerIpc()
     buildMenu()
