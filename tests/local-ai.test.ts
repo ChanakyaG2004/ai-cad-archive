@@ -1,11 +1,17 @@
-// Scores a real Ollama model:  EVAL_MODEL=qwen3.5:9b npx vitest run tests/local-ai.test.ts
-import { appendFileSync } from 'node:fs'
-import { describe, expect, it } from 'vitest'
+// Scores a real Ollama model. Each case runs EVAL_RUNS times (default 3), because the model doesn't answer
+// the same way every time, so one run can pass or fail by luck.
+//   EVAL_MODEL=qwen3.5:9b npx vitest run tests/local-ai.test.ts
+// EVAL_LOG=file keeps the details, EVAL_SCORES=file.json keeps the scorecard for tests/compare-scores.mjs.
+// Run one group with -t, e.g. -t "detailed".
+import { appendFileSync, writeFileSync } from 'node:fs'
+import { afterAll, describe, expect, it } from 'vitest'
+import { COLORS } from '../src/main/design/pieces'
 import { build, exportModel } from '../src/main/kernel/build'
 import { LocalAgent } from '../src/main/local-agent'
 import { Session } from '../src/main/session'
 import { partSchema } from '../src/shared/schema'
 import { sizeOf } from '../src/shared/printability'
+import type { ChatEvent } from '../src/shared/types'
 
 const model = process.env.EVAL_MODEL
 const cube = (id = 'block', s = 20) => ({ id, name: id, base: { kind: 'box', x: s, y: s, z: s } })
@@ -108,18 +114,106 @@ const HELD_OUT: typeof CASES = [
   ['swap', [cube()], 'turn this into a cylinder with the same width and height', (s) => near(s.built[0].volume, Math.PI * 100 * 20)]
 ]
 
-// Record why attempts failed; the app only tells the model.
+// ---- Detailed models: houses, vehicles, figures, built from examples and changed by the AI ----
+
+const extent = (s: Session, k: number) => Math.max(...s.built.map((b) => b.bounds.max[k])) - Math.min(...s.built.map((b) => b.bounds.min[k]))
+const color = (s: Session, id: string) => s.doc.parts.find((p) => p.id === id)?.color
+/** After each request: the parts and the overall size, so a check can compare with what came before. */
+interface Step { parts: number; design: string; wide: number; tall: number }
+// [name, requests in order, what the end result must be]. Every result must also build, sit on the bed and leave nothing out.
+type DetailCase = [string, string[], ((s: Session, steps: Step[]) => void)?]
+const DETAILED: DetailCase[] = [
+  ['house', ['a house']],
+  ['castle at a size', ['a castle 200 mm wide'], (s) => near(extent(s, 0), 200, 0.01)],
+  ['red truck', ['a red pickup truck'], (s) => expect(color(s, 'body')).toBe(COLORS.red)],
+  ['robot', ['make me a robot']],
+  ['unknown thing', ['a hamburger']],
+  ['roof red', ['a house', 'make the roof red'], (s) => expect(color(s, 'roof')).toBe(COLORS.red)],
+  ['add a garage', ['a house', 'add a garage on the right side'], (s, steps) => expect(steps[1].parts).toBeGreaterThan(steps[0].parts)],
+  ['turn into', ['a car', 'turn it into a police car'], (s, steps) => expect(steps[1].design).not.toBe(steps[0].design)],
+  ['twice as big', ['a house', 'make it twice as big'], (s, steps) => near(steps[1].wide, steps[0].wide * 2, 0.01)]
+]
+// Not for tuning, like HELD_OUT.
+const DETAILED_HELD_OUT: DetailCase[] = [
+  ['tractor', ['a farm tractor']],
+  ['dragon', ['a dragon with wings']],
+  ['taller tower', ['a lighthouse', 'make the tower taller'], (s, steps) => expect(steps[1].tall).toBeGreaterThan(steps[0].tall + 1)],
+  ['bigger windows', ['a house', 'make the windows bigger'], (s, steps) => expect(steps[1].design).not.toBe(steps[0].design)]
+]
+
+// ---- Running and scoring ----
+
+const RUNS = Math.max(1, Number(process.env.EVAL_RUNS ?? 3))
 const log = (text: string) => appendFileSync(process.env.EVAL_LOG ?? '/dev/stdout', text)
+let retries = 0
+// Record why attempts failed; the app only tells the model.
 const realFetch = globalThis.fetch
 globalThis.fetch = async (url, init) => {
   if (String(url).endsWith('/api/chat')) {
     const { messages } = JSON.parse(String(init!.body))
     if (messages.length > 2) {
-      log(`   retry because: ${messages.at(-1).content.split('\n').slice(1, 4).join(' | ')}\n   sent: ${messages.at(-2).content.replace(/\s+/g, ' ').slice(0, 900)}\n`)
+      retries++
+      log(`   retry because: ${messages.at(-1).content.split('\n').slice(0, 3).join(' | ')}\n   sent: ${messages.at(-2).content.replace(/\s+/g, ' ').slice(0, 900)}\n`)
     }
   }
   return realFetch(url, init)
 }
+
+interface Score { group: string; name: string; runs: number; passes: number; seconds: number[]; retries: number; failures: string[] }
+const scores: Score[] = []
+
+/**
+ * Runs a case RUNS times, each from scratch, and records how many passed, how long they took and why any failed.
+ * once returns the seconds the user would have waited, which leaves out setting up and preparing the model.
+ */
+async function trials(group: string, name: string, once: (run: number) => Promise<number>) {
+  const score: Score = { group, name, runs: RUNS, passes: 0, seconds: [], retries: 0, failures: [] }
+  scores.push(score)
+  for (let run = 1; run <= RUNS; run++) {
+    const before = retries
+    let waited = 0
+    try {
+      waited = await once(run)
+      score.passes++
+    } catch (e) {
+      score.failures.push((e instanceof Error ? e.message : String(e)).split('\n')[0].slice(0, 200))
+      waited = Number((e as { waited?: number })?.waited ?? 0)
+    }
+    score.seconds.push(Math.round(waited * 10) / 10)
+    score.retries += retries - before
+  }
+  expect(score.failures, `${score.passes}/${RUNS} runs passed`).toEqual([])
+}
+
+const median = (n: number[]) => [...n].sort((a, b) => a - b)[Math.floor(n.length / 2)]
+afterAll(() => {
+  if (!scores.length) return
+  const total = (list: Score[]) => {
+    const runs = list.reduce((n, s) => n + s.runs, 0)
+    const passes = list.reduce((n, s) => n + s.passes, 0)
+    return `${passes}/${runs} runs (${runs ? Math.round((passes / runs) * 100) : 0}%), ${list.filter((s) => s.passes === s.runs).length}/${list.length} cases every time`
+  }
+  const held = (s: Score) => s.name.startsWith('held-out')
+  const lines = [
+    `\nSCORECARD ${model}, ${RUNS} run${RUNS > 1 ? 's' : ''} of each case, ${new Date().toISOString()}`,
+    `  all        ${total(scores)}`,
+    `  held-out   ${total(scores.filter(held))}`,
+    ...[...new Set(scores.map((s) => s.group))].map((g) => `  ${g.padEnd(10)} ${total(scores.filter((s) => s.group === g))}`),
+    '',
+    ...scores.map((s) => {
+      const flaky = s.passes > 0 && s.passes < s.runs ? '  FLAKY' : s.passes === 0 ? '  FAILS' : ''
+      const why = [...new Set(s.failures)].map((f) => `\n        ${f}`).join('')
+      return `  ${s.passes}/${s.runs}  ${String(median(s.seconds)).padStart(5)}s${s.retries ? `  ${s.retries} retr${s.retries > 1 ? 'ies' : 'y'}` : ''}  ${s.group}: ${s.name}${flaky}${why}`
+    }),
+    ''
+  ]
+  log(lines.join('\n'))
+  if (process.env.EVAL_SCORES) writeFileSync(process.env.EVAL_SCORES, JSON.stringify({ model, runs: RUNS, date: new Date().toISOString(), scores }, null, 2))
+})
+
+const context = (selectedId: string | null, emit: (e: ChatEvent) => void) => ({
+  model: model!, bed: [256, 256, 256] as [number, number, number], unit: 'mm' as const, askQuestions: true, signal: new AbortController().signal, selectedId, emit
+})
 
 const twoPosts = [{ ...cube('left_post', 10), placement: { mode: 'at', position: [-30, 0, 0] } }, { ...cube('right_post', 10), placement: { mode: 'at', position: [30, 0, 0] } }]
 // [name, starting parts, selected, request, then optionally an answer and what it should build]
@@ -146,46 +240,94 @@ const SHOULD_NOT_ASK: typeof CASES = [
 ]
 
 describe.skipIf(!model)('asking', () => {
-  it.each([...SHOULD_ASK, ...SHOULD_ASK_HELD_OUT.map((c) => [`held-out ${c[0]}`, ...c.slice(1)] as AskCase)])('ask: %s', { timeout: 200_000 }, async (name, start, selectedId, prompt, answer, verify) => {
-    const session = new Session({ build, exportModel }, () => {})
-    if (start.length) await session.putParts(start.map((p) => partSchema.parse(p)))
-    const before = session.doc
-    const agent = new LocalAgent(session)
-    const questions: string[] = []
-    await agent.prepare(model!)
-    const say = (text: string) => agent.run(text, {
-      model: model!, bed: [256, 256, 256], unit: 'mm', askQuestions: true, signal: new AbortController().signal, selectedId,
-      emit: (e) => { if (e.type === 'question') questions.push(`${e.text} ${JSON.stringify(e.options)}`) }
-    })
-    try {
-      await say(prompt)
-      expect(questions).toHaveLength(1)
-      expect(session.doc).toBe(before)
-      if (answer) { await say(answer); verify!(session) }
-    } finally {
-      log(`[ask: ${name}] 0s: ${questions.join(' || ') || 'DID NOT ASK'}\n   ${JSON.stringify(session.doc.parts)}\n`)
-    }
-  })
+  it.each([...SHOULD_ASK, ...SHOULD_ASK_HELD_OUT.map((c) => [`held-out ${c[0]}`, ...c.slice(1)] as AskCase)])('ask: %s', { timeout: RUNS * 200_000 }, (name, start, selectedId, prompt, answer, verify) =>
+    trials('asking', name, async (run) => {
+      const session = new Session({ build, exportModel }, () => {})
+      if (start.length) await session.putParts(start.map((p) => partSchema.parse(p)))
+      const before = session.doc
+      const agent = new LocalAgent(session)
+      const questions: string[] = []
+      await agent.prepare(model!)
+      let waited = 0
+      const say = async (text: string) => {
+        const t = Date.now()
+        try {
+          await agent.run(text, context(selectedId, (e) => { if (e.type === 'question') questions.push(`${e.text} ${JSON.stringify(e.options)}`) }))
+        } finally {
+          waited += (Date.now() - t) / 1000
+        }
+      }
+      try {
+        await say(prompt)
+        expect(questions, 'asked once').toHaveLength(1)
+        expect(session.doc, 'nothing built before the answer').toBe(before)
+        if (answer) { await say(answer); verify!(session) }
+        return waited
+      } catch (e) {
+        throw Object.assign(e as object, { waited })
+      } finally {
+        log(`[ask: ${name} #${run}] ${questions.join(' || ') || 'DID NOT ASK'}\n   ${JSON.stringify(session.doc.parts)}\n`)
+      }
+    }))
 })
 
 describe.skipIf(!model)(`real model ${model}`, () => {
-  it.each([...CASES, ...MORE, ...SHOULD_NOT_ASK, ...HELD_OUT.map((c) => [`held-out: ${c[0]}`, c[1], c[2], c[3]] as typeof c)])('%s', { timeout: 400_000 }, async (_name, start, prompt, verify) => {
-    const session = new Session({ build, exportModel }, () => {})
-    if (start.length) await session.putParts(start.map((p) => partSchema.parse(p)))
-    let said = ''
-    const agent = new LocalAgent(session)
-    const p = Date.now()
-    await agent.prepare(model!) // as the app does before anyone asks
-    const t = Date.now()
-    try {
-      await agent.run(prompt, {
-        model: model!, bed: [256, 256, 256], unit: 'mm', askQuestions: true, signal: new AbortController().signal,
-        selectedId: start.length ? (start[0] as { id: string }).id : null,
-        emit: (e) => { said += e.type === 'question' ? ` ASKED: ${e.text}` : e.type === 'assumptions' ? ` ${JSON.stringify(e.items)}` : e.type === 'text' || /again/.test(e.text) ? ` ${e.text}` : '' }
-      })
-      verify(session)
-    } finally {
-      log(`[${_name}] ${((Date.now() - t) / 1000).toFixed(0)}s (prepared in ${((t - p) / 1000).toFixed(0)}s):${said}\n   ${JSON.stringify(session.doc.parts)}\n`)
-    }
-  })
+  it.each([...CASES, ...MORE, ...SHOULD_NOT_ASK, ...HELD_OUT.map((c) => [`held-out: ${c[0]}`, c[1], c[2], c[3]] as typeof c)])('%s', { timeout: RUNS * 200_000 }, (name, start, prompt, verify) =>
+    trials('parts', name, async (run) => {
+      const session = new Session({ build, exportModel }, () => {})
+      if (start.length) await session.putParts(start.map((p) => partSchema.parse(p)))
+      let said = ''
+      const agent = new LocalAgent(session)
+      const p = Date.now()
+      await agent.prepare(model!) // as the app does before anyone asks
+      const t = Date.now()
+      try {
+        await agent.run(prompt, context(start.length ? (start[0] as { id: string }).id : null, (e) => {
+          said += e.type === 'question' ? ` ASKED: ${e.text}` : e.type === 'assumptions' ? ` ${JSON.stringify(e.items)}` : e.type === 'text' || /again/.test(e.text) ? ` ${e.text}` : ''
+        }))
+        verify(session)
+        return (Date.now() - t) / 1000
+      } catch (e) {
+        throw Object.assign(e as object, { waited: (Date.now() - t) / 1000 })
+      } finally {
+        log(`[${name} #${run}] ${((Date.now() - t) / 1000).toFixed(0)}s (prepared in ${((t - p) / 1000).toFixed(0)}s):${said}\n   ${JSON.stringify(session.doc.parts)}\n`)
+      }
+    }))
+})
+
+describe.skipIf(!model)('detailed models', () => {
+  it.each([...DETAILED, ...DETAILED_HELD_OUT.map((c) => [`held-out: ${c[0]}`, ...c.slice(1)] as DetailCase)])('detailed: %s', { timeout: RUNS * 600_000 }, (name, requests, verify) =>
+    trials('detailed', name, async (run) => {
+      const session = new Session({ build, exportModel }, () => {})
+      const agent = new LocalAgent(session)
+      const steps: Step[] = []
+      const times: string[] = []
+      let said = ''
+      let leftOut: string[] = []
+      let waited = 0
+      try {
+        for (const request of requests) {
+          await agent.prepare(model!)
+          const t = Date.now()
+          leftOut = []
+          await agent.run(request, context(null, (e) => {
+            if (e.type === 'assumptions') leftOut = e.items.filter((a) => a.startsWith('Left out'))
+            if (e.type === 'text' || e.type === 'question') said += ` ${e.type === 'question' ? 'ASKED: ' : ''}${e.text}`
+          }))
+          waited += (Date.now() - t) / 1000
+          times.push(`${((Date.now() - t) / 1000).toFixed(0)}s`)
+          steps.push({ parts: session.doc.parts.length, design: JSON.stringify(session.doc.design), wide: extent(session, 0), tall: extent(session, 2) })
+        }
+        expect(session.doc.design?.length, 'a detailed design').toBeGreaterThan(0)
+        expect(session.built.length, 'parts built').toBeGreaterThanOrEqual(6)
+        expect(Math.abs(Math.min(...session.built.map((b) => b.bounds.min[2]))), 'sits on the bed').toBeLessThan(0.05)
+        expect(leftOut, 'nothing left out').toEqual([])
+        verify?.(session, steps)
+        return waited
+      } catch (e) {
+        throw Object.assign(e as object, { waited })
+      } finally {
+        log(`[detailed: ${name} #${run}] ${times.join(' + ')}:${said}${leftOut.length ? ` ${JSON.stringify(leftOut)}` : ''}\n   ${session.doc.parts.length} parts, ${session.built.length ? [0, 1, 2].map((k) => Math.round(extent(session, k))).join(' x ') : 'nothing'} mm\n`)
+      }
+    }))
 })
